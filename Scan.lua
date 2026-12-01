@@ -23,7 +23,7 @@ local SORTS = { { sortOrder = PRICE_SORT, reverseSort = false } }
 
 ns.ahOpen = false
 local replicate = nil      -- nil | "waiting" (ours requested) | "arriving" | "reading"
-local lastRead = 0
+local lastRead = -math.huge   -- GetTime() of our last full-scan read (not 0: GetTime can be small after a restart)
 local quick = nil          -- running quick scan
 local lastForeign = 0      -- GetTime() of the last AH search result that wasn't ours
 
@@ -331,6 +331,10 @@ end
 local function OnAnyRequest(name)
     if sendingOurs then return end
     lastForeign = GetTime()
+    if name == "ReplicateItems" and ns.db then
+        ns.db.fullRequested = time()   -- the server's 15-minute full-scan cooldown is shared
+        log.info("Another addon requested a full AH scan: its data will be read when it arrives")
+    end
     local q = quick
     if q and q.token then
         q.token = nil
