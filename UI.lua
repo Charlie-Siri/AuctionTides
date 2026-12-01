@@ -1,0 +1,808 @@
+-- UI: one window. Left: a list (Now / Reagents / Crafts / Patterns). Right: the selected item's or group's
+-- day x time heatmap with its best times to buy and sell.
+local _, ns = ...
+local log = ns.Logger("UI")
+
+local W, H = 860, 540
+local LIST_W = 470
+local ROW_H = 18
+local TOP = -96
+local CELL_W, CELL_H, LABEL_W = 46, 22, 34
+
+local TABS = {
+    { key = "now", label = "Now", tip = "What to buy, sell and craft this hour, and what's coming up in the next 24 hours." },
+    { key = "reagents", label = "Reagents", tip = "Gathered and farmed materials, and every reagent your recipes use." },
+    { key = "crafts", label = "Crafts", tip = "What your recipes make: margin now, and when they sell best." },
+    { key = "patterns", label = "Patterns", tip = "Day x time patterns pooled over whole groups (all Herbs, all your Alchemy crafts...)." },
+}
+local HEADERS = {
+    now = { "Item", "Price", "vs usual", "Why / when" },
+    reagents = { "Reagent", "Typical", "Now", "Cheapest time" },
+    crafts = { "Craft", "Margin now", "Now", "Best time to sell" },
+    patterns = { "Group", "Items", "Swing", "Cheapest time" },
+}
+-- Column anchors inside a list row (x from the row's left edge).
+local C1_RIGHT, C1_W = 300, 92
+local C2_RIGHT, C2_W = 360, 56
+local C3_LEFT, C3_W = 368, 82
+
+local frame, scroll, content, statusText, emptyText, quickButton, fullButton, allCheck
+local headers, tabButtons, rows = {}, {}, {}
+local detail = {}
+local selected = nil     -- { kind = "item", id = } | { kind = "group", key = }
+local rowData = {}
+
+local function Tab() return ns.db.settings.tab or "now" end
+
+local function SimpleTooltip(owner, title, body)
+    owner:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine(title)
+        if body then GameTooltip:AddLine(body, 1, 1, 1, true) end
+        GameTooltip:Show()
+    end)
+    owner:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+local function Gray(text) return "|cff888888" .. text .. "|r" end
+
+local function GroupName(key)
+    local cat, group = key:match("^(%a+):(.*)$")
+    return group, cat
+end
+
+---------------------------------------------------------------------------
+-- Rows
+---------------------------------------------------------------------------
+local function CreateRow(i)
+    local row = CreateFrame("Button", nil, content)
+    row:SetHeight(ROW_H)
+    row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(i - 1) * ROW_H)
+    row:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+    row:RegisterForClicks("LeftButtonUp")
+    local hl = row:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.08)
+    row.sel = row:CreateTexture(nil, "BACKGROUND")
+    row.sel:SetAllPoints()
+    row.sel:SetColorTexture(0.3, 0.6, 1, 0.18)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(ROW_H - 2, ROW_H - 2)
+    row.icon:SetPoint("LEFT", 2, 0)
+    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.name:SetPoint("LEFT", 22, 0)
+    row.name:SetWidth(C1_RIGHT - C1_W - 26)
+    row.name:SetJustifyH("LEFT")
+    row.name:SetWordWrap(false)
+    row.c1 = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.c1:SetPoint("RIGHT", row, "LEFT", C1_RIGHT, 0)
+    row.c1:SetWidth(C1_W)
+    row.c1:SetJustifyH("RIGHT")
+    row.c2 = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.c2:SetPoint("RIGHT", row, "LEFT", C2_RIGHT, 0)
+    row.c2:SetWidth(C2_W)
+    row.c2:SetJustifyH("RIGHT")
+    row.c3 = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.c3:SetPoint("LEFT", row, "LEFT", C3_LEFT, 0)
+    row.c3:SetWidth(C3_W)
+    row.c3:SetJustifyH("LEFT")
+    row.c3:SetWordWrap(false)
+    row.header = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    row.header:SetPoint("LEFT", 4, 0)
+
+    row:SetScript("OnClick", function(self)
+        local d = self.data
+        if not d or d.header then return end
+        if d.itemID and IsModifiedClick and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink then
+            ChatEdit_InsertLink(ns.ItemLink(d.itemID))
+            return
+        end
+        selected = d.itemID and { kind = "item", id = d.itemID } or { kind = "group", key = d.groupKey }
+        log.debug("Selected %s", d.itemID and ns.ItemLabel(d.itemID) or tostring(d.groupKey))
+        ns.Refresh()
+    end)
+    row:SetScript("OnEnter", function(self)
+        local d = self.data
+        if not d then return end
+        if d.itemID then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetItemByID(d.itemID)
+            if d.tip then GameTooltip:AddLine(d.tip, 0.8, 0.8, 0.8, true) end
+            GameTooltip:Show()
+        elseif d.tip then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(d.header or d.name)
+            GameTooltip:AddLine(d.tip, 1, 1, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    rows[i] = row
+    return row
+end
+
+local function DrawRows()
+    for i, d in ipairs(rowData) do
+        local row = rows[i] or CreateRow(i)
+        row.data = d
+        if d.header then
+            row.header:SetText(d.header)
+            row.header:Show()
+            row.icon:Hide()
+            row.name:SetText(""); row.c1:SetText(""); row.c2:SetText(""); row.c3:SetText("")
+            row.sel:Hide()
+        else
+            row.header:Hide()
+            local icon = d.itemID and ns.ItemIcon(d.itemID)
+            if icon then row.icon:SetTexture(icon); row.icon:Show() else row.icon:Hide() end
+            row.name:SetText(d.name or (d.itemID and ns.ItemLink(d.itemID)) or "?")
+            row.c1:SetText(d.c1 or ""); row.c2:SetText(d.c2 or ""); row.c3:SetText(d.c3 or "")
+            local isSel = selected and ((d.itemID and selected.id == d.itemID) or (d.groupKey and selected.key == d.groupKey))
+            if isSel then row.sel:Show() else row.sel:Hide() end
+        end
+        row:Show()
+    end
+    for i = #rowData + 1, #rows do rows[i]:Hide(); rows[i].data = nil end
+    content:SetHeight(math.max(#rowData * ROW_H, 1))
+end
+
+---------------------------------------------------------------------------
+-- Building each tab's rows
+---------------------------------------------------------------------------
+local function SortByName(list)
+    table.sort(list, function(a, b)
+        local na, nb = ns.ItemName(a) or "~", ns.ItemName(b) or "~"
+        if na ~= nb then return na < nb end
+        return a < b
+    end)
+end
+
+local function CellPct(cell, pct, goodWhenNegative)
+    if not cell then return Gray("not enough data") end
+    return ("%s %s"):format(ns.CellLabel(cell), ns.Pct(pct, goodWhenNegative))
+end
+
+local function BuildNow()
+    local now = ns.NowActions()
+    local function section(title, entries, tip, fill)
+        rowData[#rowData + 1] = { header = ("%s (%d)"):format(title, #entries), tip = tip }
+        if #entries == 0 then
+            rowData[#rowData + 1] = { name = Gray("  nothing right now") }
+        end
+        for _, e in ipairs(entries) do
+            local d = { itemID = e.itemID }
+            fill(d, e)
+            rowData[#rowData + 1] = d
+        end
+    end
+    section("|cff40ff40Buy now|r", now.buy, "Fresh prices clearly below the item's usual price, or the hour it's usually cheapest.",
+        function(d, e)
+            local a = e.a
+            d.c1 = ns.Money(a.price or (a.r.typical and a.r.typical * (1 + (a.nowPct or 0))))
+            d.c2 = ns.Pct(a.dev or a.nowPct, true)
+            d.c3 = a.seasonal and "usual low time" or "below usual"
+            d.tip = "Buy: " .. a.reason
+        end)
+    section("|cffffd040Sell now|r", now.sell, "Fresh prices clearly above usual, nobody selling, or the hour it usually sells highest.",
+        function(d, e)
+            local a = e.a
+            d.c1 = a.unlisted and Gray("none listed") or ns.Money(a.price or (a.r.typical and a.r.typical * (1 + (a.nowPct or 0))))
+            d.c2 = a.unlisted and "" or ns.Pct(a.dev or a.nowPct, false)
+            d.c3 = a.unlisted and "no competition" or (a.seasonal and "usual high time" or "above usual")
+            d.tip = "Sell: " .. a.reason
+        end)
+    section("|cff80c0ffCraft and sell now|r", now.craft, "Your recipes whose sale (after the 5% AH cut) beats the reagent cost right now.",
+        function(d, e)
+            d.c1 = ns.Money(e.m.marginNow)
+            d.c2 = e.m.cost and e.m.cost > 0 and ns.Pct(e.m.marginNow / e.m.cost, false) or ""
+            d.c3 = e.a and e.a.sellCell and ("best " .. ns.CellLabel(e.a.sellCell)) or ""
+            d.tip = ("Margin per craft now; reagents %s, sale %s."):format(ns.Money(e.m.cost), ns.Money(e.m.saleNow))
+        end)
+    section("Coming up (24 h)", now.soon, "Items whose usual cheapest / most expensive time starts within a day.",
+        function(d, e)
+            d.c1 = ns.Money(e.a.r.typical * (1 + e.pct))
+            d.c2 = ns.Pct(e.pct, e.kind == "buy")
+            d.c3 = ("%s in %dh"):format(e.kind == "buy" and "|cff40ff40buy|r" or "|cffffd040sell|r", e.hours)
+            d.tip = ("Usually %s %s (%s)."):format(e.kind == "buy" and "cheapest" or "most expensive", ns.CellLabel(e.cell, true),
+                ns.Pct(e.pct, e.kind == "buy"))
+        end)
+end
+
+local function BuildItems(category)
+    local items = ns.ListItems(category)
+    local groups, order = {}, {}
+    for _, id in ipairs(items) do
+        local _, group = ns.Category(id)
+        if not groups[group] then groups[group] = {}; order[#order + 1] = group end
+        table.insert(groups[group], id)
+    end
+    table.sort(order)
+    for _, group in ipairs(order) do
+        local list = groups[group]
+        SortByName(list)
+        rowData[#rowData + 1] = { header = ("%s (%d)"):format(group, #list) }
+        for _, id in ipairs(list) do
+            local a = ns.Advice(id)
+            local d = { itemID = id }
+            if not a or not a.r.typical then
+                d.c1 = Gray(a and "never listed" or "no data yet")
+            elseif category == "reagent" then
+                d.c1 = ns.Money(a.r.typical)
+                d.c2 = a.price and ns.Pct(a.dev, true) or (a.unlisted and Gray("none") or Gray("-"))
+                d.c3 = CellPct(a.buyCell, a.buyPct, true)
+            else
+                local m = ns.CraftMargin(id)
+                d.c1 = m and m.marginNow and ns.Money(m.marginNow) or Gray(m and "missing prices" or "-")
+                d.c2 = a.price and ns.Pct(a.dev, false) or (a.unlisted and Gray("none") or Gray("-"))
+                d.c3 = CellPct(a.sellCell, a.sellPct, false)
+            end
+            rowData[#rowData + 1] = d
+        end
+    end
+end
+
+local function GroupSummary(cells)
+    local minE, minC, maxE, n = nil, nil, nil, 0
+    for c = 1, ns.CELLS do
+        local cell = cells[c]
+        if cell and cell.n >= 3 then
+            n = n + cell.n
+            if not minE or cell.m < minE then minE, minC = cell.m, c end
+            if not maxE or cell.m > maxE then maxE = cell.m end
+        end
+    end
+    return minC, minE and math.exp(minE) - 1, minE and (math.exp(maxE) - math.exp(minE)), n
+end
+
+local function BuildPatterns()
+    local counts = {}
+    for id in pairs(ns.Realm().series) do
+        local cat, group = ns.Category(id)
+        local key = cat .. ":" .. group
+        counts[key] = (counts[key] or 0) + 1
+        counts[cat] = (counts[cat] or 0) + 1
+    end
+    for _, cat in ipairs({ "reagent", "craft" }) do
+        rowData[#rowData + 1] = { header = cat == "reagent" and "Reagents" or "Crafts" }
+        local cells = ns.CategoryPattern(cat)
+        local key = "all:" .. cat
+        local minC, minPct, swing = GroupSummary(cells or {})
+        rowData[#rowData + 1] = { groupKey = key, name = "|cffffffffAll " .. (cat == "reagent" and "reagents" or "crafts") .. "|r",
+            c1 = tostring(counts[cat] or 0), c2 = swing and ("%.0f%%"):format(swing * 100) or Gray("-"), c3 = CellPct(minC, minPct, true),
+            tip = "Every item of this kind pooled together: the most data, the broadest pattern." }
+        for _, gkey in ipairs(ns.GroupKeys()) do
+            local group, gcat = GroupName(gkey)
+            if gcat == cat then
+                local gcells = ns.GroupPatternByKey(gkey)
+                local gminC, gminPct, gswing = GroupSummary(gcells or {})
+                rowData[#rowData + 1] = { groupKey = gkey, name = "  " .. group, c1 = tostring(counts[gkey] or 0),
+                    c2 = gswing and ("%.0f%%"):format(gswing * 100) or Gray("-"), c3 = CellPct(gminC, gminPct, true),
+                    tip = "Swing: how much prices move between the cheapest and most expensive time of the week." }
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Detail panel: heatmap + summary
+---------------------------------------------------------------------------
+local function PctColor(pct, faded)
+    if pct == nil then return 0.25, 0.25, 0.25, 0.5 end
+    local k = math.min(math.abs(pct) / 0.15, 1)
+    local a = faded and 0.45 or 0.95
+    if pct < 0 then return 0.15 + 0.05 * (1 - k), 0.25 + 0.5 * k, 0.15, a end   -- cheaper: green
+    return 0.25 + 0.6 * k, 0.2, 0.15, a                                           -- pricier: red
+end
+
+local function CreateDetail(parent)
+    local p = CreateFrame("Frame", nil, parent)
+    p:SetPoint("TOPLEFT", parent, "TOPLEFT", LIST_W + 34, TOP + 20)
+    p:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -14, 34)
+    detail.panel = p
+    local bg = p:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0, 0, 0, 0.25)
+
+    detail.icon = p:CreateTexture(nil, "ARTWORK")
+    detail.icon:SetSize(32, 32)
+    detail.icon:SetPoint("TOPLEFT", 8, -8)
+    detail.title = p:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    detail.title:SetPoint("TOPLEFT", 48, -8)
+    detail.title:SetPoint("RIGHT", p, "RIGHT", -8, 0)
+    detail.title:SetJustifyH("LEFT")
+    detail.title:SetWordWrap(false)
+    detail.sub = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    detail.sub:SetPoint("TOPLEFT", 48, -28)
+    detail.sub:SetPoint("RIGHT", p, "RIGHT", -8, 0)
+    detail.sub:SetJustifyH("LEFT")
+    detail.sub:SetWordWrap(false)
+    detail.price = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    detail.price:SetPoint("TOPLEFT", 8, -48)
+    detail.price:SetPoint("RIGHT", p, "RIGHT", -8, 0)
+    detail.price:SetJustifyH("LEFT")
+
+    local gridTop = -70
+    detail.cols, detail.daysL, detail.cells = {}, {}, {}
+    for b = 1, ns.BLOCKS do
+        local t = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        t:SetPoint("BOTTOM", p, "TOPLEFT", 8 + LABEL_W + (b - 0.5) * CELL_W, gridTop - 12)
+        t:SetText(ns.BlockLabel(b))
+        detail.cols[b] = t
+    end
+    for d = 1, 7 do
+        local t = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        t:SetPoint("LEFT", p, "TOPLEFT", 8, gridTop - 12 - (d - 0.5) * CELL_H)
+        t:SetText(ns.DAYS[d])
+        detail.daysL[d] = t
+        for b = 1, ns.BLOCKS do
+            local c = (d - 1) * ns.BLOCKS + b
+            local cell = CreateFrame("Frame", nil, p)
+            cell:SetSize(CELL_W - 2, CELL_H - 2)
+            cell:SetPoint("TOPLEFT", p, "TOPLEFT", 8 + LABEL_W + (b - 1) * CELL_W + 1, gridTop - 12 - (d - 1) * CELL_H - 1)
+            cell.tex = cell:CreateTexture(nil, "ARTWORK")
+            cell.tex:SetAllPoints()
+            cell.text = cell:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            cell.text:SetPoint("CENTER")
+            cell:EnableMouse(true)
+            cell:SetScript("OnEnter", function(self)
+                if not self.tip then return end
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                for i, line in ipairs(self.tip) do
+                    if i == 1 then GameTooltip:AddLine(line) else GameTooltip:AddLine(line, 1, 1, 1, true) end
+                end
+                GameTooltip:Show()
+            end)
+            cell:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            detail.cells[c] = cell
+        end
+    end
+    -- Outline on the current time's cell.
+    local outline = CreateFrame("Frame", nil, p)
+    outline:SetSize(CELL_W, CELL_H)
+    for _, edge in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 2 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 2 },
+        { "TOPLEFT", "BOTTOMLEFT", 2, nil }, { "TOPRIGHT", "BOTTOMRIGHT", 2, nil } }) do
+        local t = outline:CreateTexture(nil, "OVERLAY")
+        t:SetColorTexture(1, 0.85, 0.2, 1)
+        t:SetPoint(edge[1]); t:SetPoint(edge[2])
+        if edge[3] then t:SetWidth(edge[3]) else t:SetHeight(edge[4]) end
+    end
+    detail.outline = outline
+
+    detail.legend = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    detail.legend:SetPoint("TOPLEFT", p, "TOPLEFT", 8, gridTop - 12 - 7 * CELL_H - 4)
+    detail.legend:SetPoint("RIGHT", p, "RIGHT", -8, 0)
+    detail.legend:SetJustifyH("LEFT")
+    detail.legend:SetText("|cff40c040green|r cheaper than usual (buy)  ·  |cffd04040red|r pricier (sell)  ·  faded = from its group  ·  |cffffd933box|r = now")
+
+    detail.body = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    detail.body:SetPoint("TOPLEFT", detail.legend, "BOTTOMLEFT", 0, -8)
+    detail.body:SetPoint("RIGHT", p, "RIGHT", -8, 0)
+    detail.body:SetJustifyH("LEFT")
+    detail.body:SetJustifyV("TOP")
+    detail.body:SetSpacing(2)
+end
+
+-- est[c] = log index or nil, n[c] = own samples, src[c] = "item"|"blend"|"group"|nil
+local function DrawGrid(est, n, src, typical, qcell)
+    local nowCell = ns.CellOf(ns.HourNow())
+    for c = 1, ns.CELLS do
+        local cell = detail.cells[c]
+        local e = est[c]
+        local pct = e and (math.exp(e) - 1) or nil
+        cell.tex:SetColorTexture(PctColor(pct, src and src[c] == "group"))
+        cell.text:SetText(pct and ("%+.0f"):format(pct * 100) or "")
+        local tip = { ns.CellLabel(c, true) }
+        if pct then
+            tip[#tip + 1] = ("Usually %s%.0f%% vs this item's usual price"):format(pct >= 0 and "+" or "", pct * 100)
+            if typical then tip[#tip + 1] = ("Expected price: %s"):format(ns.Money(typical * (1 + pct))) end
+        else
+            tip[#tip + 1] = "No data for this time yet: scan the AH at this time of the week to fill it in."
+        end
+        local own = n and n[c] or 0
+        if src and src[c] == "group" then tip[#tip + 1] = "No samples of its own here: the group's pattern."
+        elseif src and src[c] == "blend" then tip[#tip + 1] = ("%d sample(s) of its own, blended with its group"):format(own)
+        elseif own > 0 then tip[#tip + 1] = ("%d sample(s)"):format(own) end
+        if qcell and qcell[c] then
+            tip[#tip + 1] = ("Supply: %+.0f%% vs usual"):format((math.exp(qcell[c].m) - 1) * 100)
+        end
+        cell.tip = tip
+        if c == nowCell then
+            detail.outline:ClearAllPoints()
+            detail.outline:SetPoint("CENTER", cell, "CENTER")
+            detail.outline:Show()
+        end
+    end
+end
+
+local function ShowDetail(on)
+    for _, region in ipairs({ detail.icon, detail.title, detail.sub, detail.price, detail.legend, detail.body, detail.outline }) do
+        if on then region:Show() else region:Hide() end
+    end
+    for _, t in ipairs(detail.cols) do if on then t:Show() else t:Hide() end end
+    for _, t in ipairs(detail.daysL) do if on then t:Show() else t:Hide() end end
+    for _, c in pairs(detail.cells) do if on then c:Show() else c:Hide() end end
+end
+
+local function DayBlockLine(a)
+    local bestDay, worstDay, bestBlock, worstBlock
+    for d = 1, 7 do
+        local v = a.dayPct[d]
+        if v and (not bestDay or v < a.dayPct[bestDay]) then bestDay = d end
+        if v and (not worstDay or v > a.dayPct[worstDay]) then worstDay = d end
+    end
+    for b = 1, ns.BLOCKS do
+        local v = a.blockPct[b]
+        if v and (not bestBlock or v < a.blockPct[bestBlock]) then bestBlock = b end
+        if v and (not worstBlock or v > a.blockPct[worstBlock]) then worstBlock = b end
+    end
+    if not bestDay then return nil end
+    return ("Cheapest day %s (%s), priciest %s (%s). Cheapest hours %s (%s), priciest %s (%s)."):format(
+        ns.DAY_NAMES[bestDay], ns.Pct(a.dayPct[bestDay], true), ns.DAY_NAMES[worstDay], ns.Pct(a.dayPct[worstDay], false),
+        ns.BlockLabel(bestBlock), ns.Pct(a.blockPct[bestBlock], true), ns.BlockLabel(worstBlock), ns.Pct(a.blockPct[worstBlock], false))
+end
+
+local function DrawItem(id)
+    ShowDetail(true)
+    local a = ns.Advice(id)
+    local cat, group = ns.Category(id)
+    detail.icon:SetTexture(ns.ItemIcon(id))
+    detail.title:SetText(ns.ItemLink(id))
+    if not a then
+        detail.sub:SetText(("%s · %s"):format(group, cat))
+        detail.price:SetText(Gray("No price history yet."))
+        DrawGrid({}, nil, nil)
+        detail.body:SetText("Open the Auction House: Auction Tides records a sample every time you're there (and whenever another addon scans).")
+        return
+    end
+    local r = a.r
+    local confColor = ({ high = "|cff40ff40", medium = "|cffffd040", low = "|cffff8040" })[a.confidence]
+    detail.sub:SetText(("%s · %d samples, %d wk · confidence %s%s|r"):format(group, r.samples, r.weeks, confColor, a.confidence))
+    local priceLine = ("Typical %s"):format(ns.Money(r.typical))
+    if a.price then
+        priceLine = priceLine .. ("   Now %s (%s)"):format(ns.Money(a.price), ns.Pct(a.dev, cat == "reagent"))
+    elseif a.unlisted then
+        priceLine = priceLine .. "   Now |cffffd040none listed|r"
+    elseif r.lastPrice then
+        priceLine = priceLine .. Gray(("   Last %s, %s"):format(ns.Money(r.lastPrice.p), date("%a %H:%M", r.lastPrice.h * 3600)))
+    end
+    if r.typicalQty then priceLine = priceLine .. Gray(("   ~%d listed"):format(r.typicalQty)) end
+    detail.price:SetText(priceLine)
+
+    local own = {}
+    for c = 1, ns.CELLS do own[c] = r.cell[c] and r.cell[c].n or 0 end
+    DrawGrid(a.est, own, a.src, r.typical, r.qcell)
+
+    local lines = {}
+    if a.action then
+        lines[#lines + 1] = ("%s: %s."):format(a.action == "buy" and "|cff40ff40BUY NOW|r" or "|cffffd040SELL NOW|r", a.reason)
+    end
+    if a.buyCell then
+        lines[#lines + 1] = ("Best to |cff40ff40buy|r: %s %s, ~%s · %s"):format(ns.CellLabel(a.buyCell, true),
+            ns.Pct(a.buyPct, true), ns.Money(r.typical * (1 + a.buyPct)), ns.NextText(a.buyCell))
+        lines[#lines + 1] = ("Best to |cffffd040sell|r: %s %s, ~%s · %s"):format(ns.CellLabel(a.sellCell, true),
+            ns.Pct(a.sellPct, false), ns.Money(r.typical * (1 + a.sellPct)), ns.NextText(a.sellCell))
+        local db = DayBlockLine(a)
+        if db then lines[#lines + 1] = db end
+        if a.swing then
+            lines[#lines + 1] = Gray(("Timing is worth about %.0f%% of the price for this item%s."):format(a.swing * 100,
+                a.confidence == "low" and " (few samples: mostly its group's pattern)" or ""))
+        end
+    else
+        lines[#lines + 1] = "Not enough data for day/time patterns yet. Each cell needs samples from a few different weeks:"
+        lines[#lines + 1] = "visit the AH at different times of day and on different days."
+    end
+    local m = ns.CraftMargin(id)
+    if m then
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = ("|cff80c0ffCrafting|r (%s, makes %s):"):format(m.prof, m.yield == math.floor(m.yield) and tostring(m.yield) or ("%.1f"):format(m.yield))
+        for _, part in ipairs(m.parts) do
+            lines[#lines + 1] = ("   %dx %s %s"):format(part.qty, ns.ItemLink(part.itemID),
+                part.now and (ns.Money(part.now) .. Gray(" " .. part.src)) or "|cffff6060no price|r")
+        end
+        if m.marginNow then
+            lines[#lines + 1] = ("   Now: reagents %s, sale %s after the AH cut, margin %s"):format(ns.Money(m.cost),
+                ns.Money(m.saleNow), ns.Money(m.marginNow))
+            lines[#lines + 1] = ("   Buying reagents and selling at their best times: margin %s"):format(ns.Money(m.marginBest))
+        elseif not m.complete then
+            lines[#lines + 1] = Gray("   Some reagents have no AH or vendor price yet.")
+        end
+    end
+    detail.body:SetText(table.concat(lines, "\n"))
+end
+
+local function DrawGroup(key)
+    ShowDetail(true)
+    local cells, label
+    local allCat = key:match("^all:(%a+)$")
+    if allCat then
+        cells = ns.CategoryPattern(allCat) or {}
+        label = allCat == "reagent" and "All reagents" or "All crafts"
+    else
+        cells = ns.GroupPatternByKey(key) or {}
+        label = (GroupName(key))
+    end
+    detail.icon:SetTexture("Interface\\Icons\\INV_Misc_Note_01")
+    detail.title:SetText(label)
+    local est, n, total = {}, {}, 0
+    for c = 1, ns.CELLS do
+        if cells[c] and cells[c].n >= 3 then est[c] = cells[c].m end
+        n[c] = cells[c] and cells[c].n or 0
+        total = total + n[c]
+    end
+    detail.sub:SetText(("Pooled over every item in the group · %d samples"):format(total))
+    detail.price:SetText(Gray("The same day x time pattern, for the group as a whole."))
+    DrawGrid(est, n, nil, nil)
+    local minC, minPct, swing = GroupSummary(cells)
+    local maxC, maxE
+    for c = 1, ns.CELLS do if est[c] and (not maxE or est[c] > maxE) then maxE, maxC = est[c], c end end
+    local lines = {}
+    if minC then
+        lines[#lines + 1] = ("Cheapest: %s (%s), next %s"):format(ns.CellLabel(minC, true), ns.Pct(minPct, true), ns.WhenText(minC))
+        lines[#lines + 1] = ("Most expensive: %s (%s), next %s"):format(ns.CellLabel(maxC, true), ns.Pct(math.exp(maxE) - 1, false), ns.WhenText(maxC))
+        lines[#lines + 1] = Gray(("Swing %.0f%%. Items with little data of their own follow this pattern."):format(swing * 100))
+    else
+        lines[#lines + 1] = "Not enough data yet (cells need 3+ samples)."
+    end
+    detail.body:SetText(table.concat(lines, "\n"))
+end
+
+local function DrawDetail()
+    if selected and selected.kind == "item" then return DrawItem(selected.id) end
+    if selected and selected.kind == "group" then return DrawGroup(selected.key) end
+    ShowDetail(false)
+    detail.title:Show()
+    detail.body:Show()
+    detail.title:SetText("Auction Tides")
+    detail.body:ClearAllPoints()
+    detail.body:SetPoint("TOPLEFT", detail.panel, "TOPLEFT", 8, -40)
+    detail.body:SetPoint("RIGHT", detail.panel, "RIGHT", -8, 0)
+    detail.body:SetText(table.concat({
+        "Click an item to see when it's usually cheapest and most expensive, by day of the week and time of day.",
+        "",
+        "Every visit to the Auction House adds a price sample for your reagents, your crafts and every gathered material. Full scans by other addons (VendorPrinter) count too.",
+        "",
+        "Patterns firm up after about two weeks of visits at different times. Until then each item borrows its group's pattern (all Herbs, all your Alchemy crafts...), shown faded.",
+    }, "\n"))
+end
+
+---------------------------------------------------------------------------
+-- Window
+---------------------------------------------------------------------------
+local function UpdateStatus()
+    if not frame or not frame:IsShown() then return end
+    local parts = {}
+    local scanning = ns.ScanStatus()
+    if scanning then parts[#parts + 1] = "|cff4fc3f7" .. scanning .. "|r" end
+    local last = ns.LastScan()
+    parts[#parts + 1] = last and ("Last scan %s (%s)"):format(date("%a %H:%M", last[1]), last[2]) or "No scans yet"
+    parts[#parts + 1] = ("%d items with history"):format(ns.CountKeys(ns.Realm().series))
+    parts[#parts + 1] = "now: " .. ns.CellLabel(ns.CellOf(ns.HourNow()))
+    statusText:SetText(table.concat(parts, "  ·  "))
+
+    quickButton:SetEnabled(ns.ahOpen and not (ns.IsScanning() and ns.ScanStatus() and not ns.ScanStatus():match("^Quick")))
+    quickButton:SetText(ns.ScanStatus() and ns.ScanStatus():match("^Quick") and "Stop scan" or "Quick scan")
+    local cd = ns.FullCooldown()
+    if cd > 0 then
+        fullButton:SetText(("Full scan %d:%02d"):format(math.floor(cd / 60), cd % 60))
+        fullButton:SetEnabled(false)
+    else
+        fullButton:SetText("Full scan")
+        fullButton:SetEnabled(ns.ahOpen and not ns.IsScanning())
+    end
+end
+
+local EMPTY = {
+    now = "Nothing to show yet.\n\nOpen the Auction House to record prices, and open your profession windows once so I know your recipes.",
+    reagents = "No reagents yet.\n\nOpen your profession windows (to learn your recipes' reagents) or let a full AH scan run: gathered materials (herbs, ore, leather, cloth...) are picked up automatically.",
+    crafts = "No crafts yet.\n\nOpen each profession window once so I can read your recipes.",
+    patterns = "No patterns yet: they need samples from several days.",
+}
+
+function ns.Refresh()
+    if not frame or not frame:IsShown() then return end
+    local tab = Tab()
+    wipe(rowData)
+    local started = debugprofilestop and debugprofilestop() or 0
+    if tab == "now" then BuildNow()
+    elseif tab == "reagents" then BuildItems("reagent")
+    elseif tab == "crafts" then BuildItems("craft")
+    else BuildPatterns() end
+    for i, t in ipairs(HEADERS[tab]) do headers[i]:SetText(t) end
+    for _, b in ipairs(tabButtons) do b:SetEnabled(b.key ~= tab) end
+    allCheck:SetChecked(ns.db.settings.allChars)
+    local hasItems = false
+    for _, d in ipairs(rowData) do if d.itemID or d.groupKey then hasItems = true break end end
+    if not hasItems and (tab ~= "now" or not ns.LastScan()) then
+        emptyText:SetText(EMPTY[tab])
+        emptyText:Show()
+        if tab ~= "now" then wipe(rowData) end
+    else
+        emptyText:Hide()
+    end
+    DrawRows()
+    if detail.panel then
+        -- The idle text moves the body; put it back under the legend for item/group views.
+        detail.body:ClearAllPoints()
+        detail.body:SetPoint("TOPLEFT", detail.legend, "BOTTOMLEFT", 0, -8)
+        detail.body:SetPoint("RIGHT", detail.panel, "RIGHT", -8, 0)
+        DrawDetail()
+    end
+    UpdateStatus()
+    log.debug("Window refreshed: tab %s, %d rows, %.0f ms", tab, #rowData, (debugprofilestop and debugprofilestop() or 0) - started)
+end
+
+local function SavePosition()
+    local point, _, relPoint, x, y = frame:GetPoint()
+    ns.db.settings.window = { point = point, relPoint = relPoint, x = x, y = y }
+end
+
+local function CreateWindow()
+    frame = CreateFrame("Frame", "AuctionTidesFrame", UIParent, "BasicFrameTemplateWithInset")
+    frame:SetSize(W, H)
+    local pos = ns.db.settings.window
+    if pos and pos.point then
+        frame:SetPoint(pos.point, UIParent, pos.relPoint, pos.x, pos.y)
+    else
+        frame:SetPoint("CENTER", UIParent, "CENTER", 120, 40)
+    end
+    frame:SetFrameStrata("HIGH")
+    frame:SetMovable(true)
+    frame:EnableMouse(true)
+    frame:SetClampedToScreen(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", frame.StartMoving)
+    frame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        SavePosition()
+    end)
+    tinsert(UISpecialFrames, "AuctionTidesFrame")   -- close with Escape
+    local title = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    title:SetPoint("TOP", frame, "TOP", 0, -6)
+    title:SetText("Auction Tides")
+
+    for i, t in ipairs(TABS) do
+        local b = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+        b:SetSize(84, 22)
+        b:SetPoint("TOPLEFT", frame, "TOPLEFT", 12 + (i - 1) * 88, -30)
+        b:SetText(t.label)
+        b.key = t.key
+        b:SetScript("OnClick", function() ns.ShowTab(t.key) end)
+        b:HookScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine(t.label)
+            GameTooltip:AddLine(t.tip, 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        b:HookScript("OnLeave", function() GameTooltip:Hide() end)
+        tabButtons[i] = b
+    end
+
+    fullButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    fullButton:SetSize(110, 22)
+    fullButton:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, -30)
+    fullButton:SetScript("OnClick", function() ns.StartFullScan(true) end)
+    quickButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    quickButton:SetSize(100, 22)
+    quickButton:SetPoint("RIGHT", fullButton, "LEFT", -6, 0)
+    quickButton:SetScript("OnClick", function() ns.StartQuickScan(true) end)
+    SimpleTooltip(fullButton, "Full scan", "Every listing on the AH (the server allows one every 15 minutes, shared with other addons).")
+    SimpleTooltip(quickButton, "Quick scan", "Just your tracked items, a few seconds, no cooldown. Click again to stop.")
+
+    statusText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    statusText:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -58)
+    statusText:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+    statusText:SetJustifyH("LEFT")
+
+    local hy = TOP + 12
+    local function Header(i, point, x, width, justify)
+        local h = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        h:SetPoint(point, frame, "TOPLEFT", 12 + x, hy)
+        h:SetWidth(width)
+        h:SetJustifyH(justify)
+        headers[i] = h
+    end
+    Header(1, "LEFT", 22, 150, "LEFT")
+    Header(2, "RIGHT", C1_RIGHT, C1_W, "RIGHT")
+    Header(3, "RIGHT", C2_RIGHT, C2_W, "RIGHT")
+    Header(4, "LEFT", C3_LEFT, C3_W, "LEFT")
+
+    scroll = CreateFrame("ScrollFrame", "AuctionTidesScroll", frame, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, TOP)
+    scroll:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 12, 34)
+    scroll:SetWidth(LIST_W)
+    content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(LIST_W, 1)
+    scroll:SetScrollChild(content)
+
+    emptyText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    emptyText:SetPoint("TOPLEFT", frame, "TOPLEFT", 24, TOP - 30)
+    emptyText:SetWidth(LIST_W - 24)
+    emptyText:SetJustifyH("LEFT")
+    emptyText:Hide()
+
+    allCheck = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+    allCheck:SetSize(24, 24)
+    allCheck:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 10, 6)
+    allCheck.Text:SetText("All characters' items")
+    allCheck:SetScript("OnClick", function(self)
+        ns.db.settings.allChars = self:GetChecked() and true or false
+        log.info("All characters: %s", tostring(ns.db.settings.allChars))
+        ns.InvalidateWatch()
+        ns.Fire("DATA")
+    end)
+    SimpleTooltip(allCheck, "All characters' items", "Also list crafts and reagents of your other characters' recipes (they're always recorded).")
+
+    local hint = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 12)
+    hint:SetText("Times are your local time · shift-click links an item · /tides help")
+
+    CreateDetail(frame)
+
+    local elapsed = 0
+    frame:SetScript("OnUpdate", function(_, dt)
+        elapsed = elapsed + dt
+        if elapsed < 1 then return end
+        elapsed = 0
+        UpdateStatus()
+    end)
+    frame:SetScript("OnShow", function() ns.Refresh() end)
+    frame:Hide()
+    log.info("Window created")
+end
+
+function ns.ShowWindow()
+    if not frame then CreateWindow() end
+    frame:Show()
+    ns.Refresh()
+end
+
+function ns.ToggleWindow()
+    if frame and frame:IsShown() then
+        frame:Hide()
+        ns.autoOpened = false
+        log.info("Window closed")
+    else
+        ns.ShowWindow()
+        log.info("Window opened on tab %s", Tab())
+    end
+end
+
+function ns.ShowTab(key)
+    ns.db.settings.tab = (key == "reagents" or key == "crafts" or key == "patterns") and key or "now"
+    log.info("Tab: %s", ns.db.settings.tab)
+    ns.ShowWindow()
+end
+
+ns.Listen("DATA", function() ns.Refresh() end)
+ns.Listen("SETTINGS", function() ns.Refresh() end)
+ns.Listen("ITEMS", function() ns.Refresh() end)
+ns.Listen("STATE", UpdateStatus)
+
+---------------------------------------------------------------------------
+-- Auction House: open with it, button on its frame
+---------------------------------------------------------------------------
+local ahButton
+ns.On("AUCTION_HOUSE_SHOW", function()
+    if not ahButton and AuctionHouseFrame then
+        ahButton = CreateFrame("Button", nil, AuctionHouseFrame, "UIPanelButtonTemplate")
+        ahButton:SetSize(110, 22)
+        ahButton:SetPoint("TOPRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", 0, -2)
+        ahButton:SetText("Auction Tides")
+        ahButton:SetScript("OnClick", function() ns.ToggleWindow() end)
+        log.debug("Button added under the AH window")
+    end
+    if ns.db.settings.autoOpen and not (frame and frame:IsShown()) then
+        ns.db.settings.tab = "now"
+        ns.ShowWindow()
+        ns.autoOpened = true
+        log.info("Window opened with the AH")
+    end
+end)
+
+ns.On("AUCTION_HOUSE_CLOSED", function()
+    if ns.autoOpened and frame and frame:IsShown() then
+        frame:Hide()
+        log.info("Window closed with the AH")
+    end
+    ns.autoOpened = false
+end)
