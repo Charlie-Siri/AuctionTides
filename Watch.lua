@@ -50,6 +50,7 @@ end
 
 -- Should a scan record this item's price?
 function ns.ShouldRecord(itemID)
+    if ns.IsOwned and ns.IsOwned(itemID) and not ns.db.ignore[itemID] then return true end   -- yours: worth knowing its price
     local cached = recordCache[itemID]
     if cached ~= nil then return cached end
     local db = ns.db

@@ -723,7 +723,8 @@ function ns.PrintBest()
     list("|cff40ff40Buy now:|r", now.buy, 6, function(e)
         return ("%s %s - %s; %s"):format(ns.ItemLink(e.itemID), e.a.price and ns.Money(e.a.price) or "", e.a.reason, e.a.evidence or "")
     end)
-    list("|cffffd040Sell now:|r", now.sell, 6, function(e)
+    ns.PrintSell(true)
+    list("|cffffd040Selling high:|r", now.sell, 6, function(e)
         return ("%s %s - %s%s"):format(ns.ItemLink(e.itemID), e.a.price and ns.Money(e.a.price) or "", e.a.reason,
             e.a.evidence and ("; " .. e.a.evidence) or "")
     end)
@@ -737,7 +738,7 @@ function ns.PrintBest()
         return ("%s %s %s (%s)"):format(e.kind == "buy" and "Buy" or "Sell", ns.ItemLink(e.itemID), ns.WhenText(e.cell),
             ns.Pct(e.pct, e.kind == "buy"))
     end)
-    if #now.buy + #now.sell + #now.craft + #now.soon + #now.wait == 0 then
+    if #now.buy + #now.sell + #now.craft + #now.soon + #now.wait + #ns.SellList().now == 0 then
         ns.Print("Nothing stands out right now. %s", ns.LastScan() and "Patterns need a couple of weeks of scans at different times."
             or "Open the Auction House to record your first scan.")
     end

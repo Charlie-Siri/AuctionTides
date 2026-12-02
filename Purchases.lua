@@ -12,7 +12,6 @@ local _, ns = ...
 local log = ns.Logger("Purchases")
 
 local KEEP = 10
-local HOLD_DAYS = 14          -- purchases this recent, still in your bags, are listed under "Bought"
 
 local commodity = nil         -- { itemID, qty, unit, total, at }
 local bids = {}               -- [auctionID] = { itemID, qty, total, at }
@@ -133,20 +132,6 @@ ns.On("AUCTION_HOUSE_PURCHASE_COMPLETED", function(_, auctionID)
     bids[auctionID] = nil
     if b then Record(b.itemID, b.total / math.max(b.qty, 1), b.qty, "buyout") end
 end)
-
--- Items this character bought in the last two weeks and still has (bags and bank): candidates to sell again.
-function ns.Holdings()
-    local out, cutoff = {}, time() - HOLD_DAYS * 86400
-    local count = (C_Item and C_Item.GetItemCount) or GetItemCount
-    for itemID in pairs(Buys()) do
-        local last = ns.LastPurchase(itemID, true)
-        if last and last.time >= cutoff then
-            local have = count and count(itemID, true) or 0
-            if have > 0 then out[#out + 1] = { itemID = itemID, last = last, have = have } end
-        end
-    end
-    return out
-end
 
 -- "You last bought" line for tooltips and the detail panel.
 function ns.PurchaseText(itemID)

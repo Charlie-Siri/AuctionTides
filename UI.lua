@@ -225,60 +225,44 @@ local function BuildNow()
             d.c3 = Signal(a, "falling")
             d.tip = ("Wait: %s, but %s."):format(a.reason, a.evidence or "")
         end)
-    -- What you bought (and still have): sell now, or when.
-    local held = {}
-    for _, h in ipairs(ns.Holdings()) do
-        local a = ns.Advice(h.itemID)
-        local e = { itemID = h.itemID, h = h, a = a }
-        if a then
-            e.plan = ns.SellPlan(a, 0)
-            e.gainNow = a.price and ns.AfterCut(a.price) - h.last.unit
-            e.gainPlan = e.plan and ns.AfterCut(e.plan.price) - h.last.unit
-            e.sellNow = e.gainNow and e.gainNow > 0 and (a.action == "sell" or (e.plan and (e.plan.hours == 0 or a.price >= e.plan.price * 0.98)))
+    -- What you have (bags and bank): sell now, or when.
+    local yours = ns.SellList()
+    local function fillYours(d, e)
+        local a = e.a
+        d.name = ns.ItemLink(e.itemID) .. Gray(" x" .. e.have)
+        d.c1 = a.unlisted and not a.price and Gray("none listed") or ns.Money(e.price)
+        d.c2 = (a.dev or a.nowPct) and ns.Pct(a.dev or a.nowPct, false) or ""
+        d.c3 = (e.color or "") .. e.why .. (e.color and "|r" or "")
+        local tip = { ("You have %s."):format(ns.HaveText(e)) }
+        for _, line in ipairs(e.tip) do tip[#tip + 1] = line end
+        tip[#tip + 1] = ("Selling all %d now: about %s after the 5%% AH cut."):format(e.have, ns.Money(e.total))
+        if e.last then
+            tip[#tip + 1] = ("You bought %dx at %s each on %s."):format(e.last.qty, ns.Money(e.last.unit), date("%a %d %b", e.last.time))
         end
-        held[#held + 1] = e
+        if a.trend then tip[#tip + 1] = Gray(ns.TrendText(a.trend) .. ".") end
+        d.tip = table.concat(tip, "\n")
     end
-    table.sort(held, function(x, y)
-        if (x.sellNow and 1 or 0) ~= (y.sellNow and 1 or 0) then return x.sellNow and true or false end
-        return (x.gainPlan or -math.huge) > (y.gainPlan or -math.huge)
-    end)
-    if #held > 0 then
-        section("|cff80c0ffBought: when to sell|r", held, "Items you bought on the AH in the last two weeks and still have. "
-            .. "Price = what you paid; % = what selling now would make after the 5% AH cut.",
-            function(d, e)
-                local last, a = e.h.last, e.a
-                d.c1 = ns.Money(last.unit)
-                d.c2 = e.gainNow and ns.Pct(e.gainNow / last.unit, false) or Gray("-")
-                local tip = { ("You bought %dx at %s each on %s (you have %d)."):format(last.qty, ns.Money(last.unit),
-                    date("%a %d %b %H:%M", last.time), e.h.have) }
-                if a and a.price then
-                    tip[#tip + 1] = ("Now %s: %s each after the AH cut."):format(ns.Money(a.price), ns.Money(e.gainNow))
-                end
-                if e.sellNow then
-                    d.c3 = "|cff40ff40sell now|r"
-                    tip[#tip + 1] = "This is about as good as it gets this week: sell now."
-                elseif e.plan and e.gainPlan and e.gainPlan > 0 then
-                    d.c3 = "sell " .. ns.CellLabel(e.plan.cell)
-                    tip[#tip + 1] = ("Best time: %s, %s, around %s: %s each after the AH cut."):format(ns.CellLabel(e.plan.cell, true),
-                        ns.InText(e.plan.hours), ns.Money(e.plan.price), ns.Money(e.gainPlan))
-                elseif e.plan then
-                    d.c3 = Gray("no gain this week")
-                    tip[#tip + 1] = ("No time this week is expected to beat what you paid after the AH cut (best %s, ~%s)."):format(
-                        ns.CellLabel(e.plan.cell, true), ns.Money(e.plan.price))
-                else
-                    d.c3 = Gray("no pattern yet")
-                end
-                if a and a.trend then tip[#tip + 1] = Gray(ns.TrendText(a.trend) .. ".") end
-                d.tip = table.concat(tip, "\n")
-            end)
+    local bankNote = ns.BankSeen() and (" Bank as of your last visit, %s."):format(date("%a %d %b %H:%M", ns.BankSeen()))
+        or " Open your bank once so what's in it counts too."
+    section("|cff40ff40Time to sell: yours|r", yours.now, "Tradable items in your bags and bank that are worth selling now: above "
+        .. "usual, nobody else selling, the market falling, or no better time this week. Price = now, each; Gray x20 = how many "
+        .. "you have. Items you bought on the AH are only listed when selling beats what you paid." .. bankNote, fillYours)
+    local hidden = {}
+    if yours.noData > 0 then hidden[#hidden + 1] = ("%d without a recent price (a full scan records them)"):format(yours.noData) end
+    if yours.vendor > 0 then hidden[#hidden + 1] = ("%d the vendor pays more for"):format(yours.vendor) end
+    if #hidden > 0 then rowData[#rowData + 1] = { name = Gray("  Not listed: " .. table.concat(hidden, ", ")) } end
+    if #yours.later > 0 then
+        section("|cff80c0ffYours: sell later|r", yours.later, "Items you have that should sell for at least 3% more later this "
+            .. "week (after the AH cut): come back then.", fillYours)
     end
-    section("|cffffd040Sell now|r", now.sell, "Fresh prices clearly above usual, nobody selling, or the hour it usually sells highest.",
+    section("|cffffd040Selling high|r", now.sell, "Tracked items with fresh prices clearly above usual, nobody selling, or the hour "
+        .. "it usually sells highest, whether you have any or not (craft them, or farm them).",
         function(d, e)
             local a = e.a
             d.c1 = a.unlisted and Gray("none listed") or ns.Money(a.price or a.expected)
             d.c2 = a.unlisted and "" or ns.Pct(a.dev or a.nowPct, false)
             d.c3 = a.unlisted and "no competition" or Signal(a, a.seasonal and "usual high time" or "above usual")
-            d.tip = "Sell: " .. a.reason .. (a.evidence and (".\n" .. a.evidence .. ".") or "")
+            d.tip = "Sell: " .. a.reason .. (a.evidence and (".\n" .. a.evidence:gsub("^%l", string.upper) .. ".") or "")
         end)
     section("|cff80c0ffCraft and sell now|r", now.craft, "Your recipes whose sale (after the 5% AH cut) beats the reagent cost right now.",
         function(d, e)

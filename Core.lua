@@ -24,12 +24,14 @@ local DB_DEFAULTS = {
         tab = "now",
         detailView = "chart",  -- item detail: "chart" (price, trend) or "pattern" (day x time heatmap)
         allChars = false,      -- lists show every tracked item, not just this character's
+        sellReminder = true,   -- at the AH, say in chat when something in your bags or bank is worth selling now
         window = {},
     },
 }
 
 local CHAR_DEFAULTS = {
     professions = {},   -- [professionName] = { scanned = time(), recipes = { [recipeID] = {...} } }
+    -- bank = { at = time(), items = { [itemID] = count } }: tradable items seen at the last bank visit
 }
 
 local function ApplyDefaults(target, defaults)
@@ -370,6 +372,10 @@ SlashCmdList.AUCTIONTIDES = function(input)
         Toggle("tooltip", "Tooltip timing lines", rest:lower())
     elseif cmd == "autoopen" then
         Toggle("autoOpen", "Open the window with the AH", rest:lower())
+    elseif cmd == "sellreminder" or cmd == "remind" then
+        Toggle("sellReminder", "At the AH, say what you have that's worth selling now", rest:lower())
+    elseif cmd == "sell" then
+        ns.PrintSell()
     elseif cmd == "threshold" then
         local buy, sell = rest:match("^(%d+)%s*(%d*)$")
         local s = ns.db.settings
@@ -417,6 +423,7 @@ SlashCmdList.AUCTIONTIDES = function(input)
         ns.Print("Commands:")
         print("  /tides - open or close the window (/tides now | reagents | crafts opens a tab)")
         print("  /tides best - what to buy and sell right now, in chat")
+        print("  /tides sell - what in your bags and bank to sell now, or when")
         print("  /tides item <link> - an item's best times to buy and sell")
         print("  /tides scan - quick scan of tracked items (AH open, no cooldown)")
         print("  /tides full - full AH scan (AH open, once per 15 min)")
@@ -426,6 +433,7 @@ SlashCmdList.AUCTIONTIDES = function(input)
         print("  /tides threshold <buy%> [sell%] - how far from typical counts as a deal (default 7)")
         print("  /tides retention <days> - how much history to keep (default 120)")
         print("  /tides autoopen [on|off] - open the window with the AH")
+        print("  /tides remind [on|off] - at the AH, say in chat what you have that's worth selling now")
         print("  /tides tooltip [on|off], /tides progress <milestones|all|off>")
         print("  /tides stats, /tides debug, /tides reset confirm, /tides forget")
         print("  /tides log [n], /tides log level <debug|info|warn|error>, /tides log echo [on|off], /tides log clear")
