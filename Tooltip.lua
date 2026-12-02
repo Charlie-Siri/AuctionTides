@@ -9,6 +9,7 @@ local function AddLines(tooltip, itemID)
     local head = ("Typical %s"):format(ns.Money(a.r.typical))
     if a.price then head = head .. ("  ·  now %s"):format(ns.Pct(a.dev, true)) end
     if a.action then head = head .. ("  |cffffffff%s|r"):format(a.action:upper()) end
+    if a.short then head = head .. ("  (%s)"):format(a.short) end
     tooltip:AddLine("|cff4fc3f7Auction Tides|r " .. head, 1, 1, 1)
     if a.buyCell then
         tooltip:AddLine(("  Cheapest %s %s  ·  priciest %s %s%s"):format(ns.CellLabel(a.buyCell), ns.Pct(a.buyPct, true),

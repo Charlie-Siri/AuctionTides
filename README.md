@@ -21,18 +21,28 @@ It covers two kinds of items:
 
 | Tab | What it shows |
 | --- | --- |
-| **Now** | **Buy now:** fresh prices clearly below the item's 2-week typical (7% by default), or the time slot it's usually cheapest. **Sell now:** above typical, nobody selling, or its usual priciest time. **Craft and sell now:** your recipes that make money at current prices after the 5% AH cut. **Coming up (24 h):** items whose best buy or sell time starts within a day. |
+| **Now** | **Buy now:** fresh prices clearly below where the item's trend says they should be (7% by default), or the time slot it's usually cheapest, unless the market is falling. Each buy says whether it's likely to go up again: **rebounds 5/6** (earlier dips like this recovered), **rising trend**, or **unproven** (no record yet). **Cheap, but wait:** below usual, but falling, so it will likely be cheaper later. **Sell now:** above usual, nobody selling, or its usual priciest time (with **fades 3/4** when earlier spikes fell back, **rising** when it may still go up). **Craft and sell now:** your recipes that make money at current prices after the 5% AH cut. **Coming up (24 h):** items whose best buy or sell time starts within a day. |
 | **Reagents** | Each reagent's typical price, its price now vs. typical, and its cheapest time of the week. |
 | **Crafts** | Margin now, price now vs. typical, and the best time to sell. |
 | **Patterns** | The same heatmap pooled over whole groups (all Herbs, all your Alchemy crafts...), which has the most data. |
 
-Click an item for its **heatmap**: 7 days × six 4-hour blocks (your local time). Green cells are cheaper than usual (buy), red cells pricier (sell). Faded cells have no samples of their own and show the group's pattern. The yellow box marks the current time. Hover a cell for the expected price, sample count and supply. Below the heatmap: best buy/sell time and when the next one comes, cheapest and priciest day and hours, and for crafts the reagent breakdown and margins. Item tooltips get two lines with the same information.
+Click an item for its **chart** (the default) or its **pattern** (buttons at the top right of the detail panel).
+
+The **chart** shows the item's price over the last two weeks (white line, one point per 4 hours), its **trend line** (red falling, green rising, gray flat), the 2-week typical price (dashes) and the latest price (yellow dot). Hover it for the price, time and number listed at any point. Under it: the verdict (BUY NOW, CHEAP BUT WAIT, SELL NOW), the evidence ("after 5 earlier dips like this it went up again 5 times, median +19% within 4 days" or "the price is falling 7% a week"), and the trend.
+
+The **pattern** is the heatmap: 7 days × six 4-hour blocks (your local time). Green cells are cheaper than usual (buy), red cells pricier (sell). Faded cells have no samples of their own and show the group's pattern. The yellow box marks the current time. Hover a cell for the expected price, sample count and supply. Below the heatmap: best buy/sell time and when the next one comes, cheapest and priciest day and hours, and for crafts the reagent breakdown and margins. Item tooltips get two lines with the same information.
 
 ## How it works
 
 - **Samples.** One per item per hour at most: the cheapest unit price, the units listed, and (full scans only) the average price of the cheapest 20 units. "Not listed" is recorded too: no supply is a selling signal. History is kept 120 days (`/tides retention`), separately per realm and faction, saved as compact strings (a few hundred KB for hundreds of items).
 - **Taking out the trend.** Prices drift (new phases, inflation), so averaging raw prices by weekday would mostly show the trend. Each sample is compared with the item's own baseline: the geometric mean of its prices within 3.5 days either side. That window is one full week, so the weekly pattern itself cancels out of the baseline. The index is `ln(price / baseline)`.
 - **Day × time cells.** Indexes are grouped into 42 cells (day of week × 4-hour block) and the median is taken.
+- **Trend.** A price below its 2-week median is no bargain if the item keeps falling: every scan would look cheap. So each item gets a trend line through its daily prices of the last two weeks, with the weekly pattern taken out. It's a Theil-Sen line: the median slope between every pair of days, which a few odd prices can't swing. It needs prices on 4+ days spread over 5+ days. It counts as falling or rising at 3%+ a week, and only if at least 65% of the day pairs agree on the direction. "Below usual" means below the trend line plus this time of the week's usual offset. A price that just follows a falling market isn't a deal.
+- **Will it go up again?** The item's own history is searched for earlier dips as big as the buy threshold (against the week before them), at most one per day. For each, the prices 12 hours to 4 days later are compared with the dip price: at least 5% higher (enough to cover the AH cut) counts as "went up again", 3%+ lower as "kept falling". A buy is:
+  - **rebound** when 60%+ of 3+ earlier dips went up again, or when the trend is rising;
+  - **wait** when the trend is falling, or fewer than 40% of 3+ earlier dips went up again;
+  - **unproven** otherwise (shown in yellow).
+  Sales are checked the same way: earlier spikes that fell back confirm "sell now", and a rising trend says holding may pay more. This is evidence from the item's past, not a promise: a patch or a new farming spot can change any market.
 - **Sparse data.** You only scan when you're at the AH, so many cells are thin. Each item's cell is blended with its group's pattern, weighted by how many samples the item has in that cell (shrinkage). A new item follows its group; an item with lots of data follows itself. Confidence is low under 12 samples or 2 weeks, high at 40+ samples over 3+ weeks.
 - **Crafting.** Reagent cost uses the cheapest alternative per slot: the fresh AH price (under 2 hours old) or else the typical one. With no AH price at all, it uses a vendor price recorded by VendorPrinter, if installed. Sale = price × average yield × 0.95. "Best timing" buys each reagent at its cheapest slot and sells at the craft's priciest slot.
 - **Sharing the AH with other addons.** Search results come back on shared events with nothing saying who asked for them. So Auction Tides watches the AH requests themselves, and sends its quick scan only once nobody else has had a request out for 2.5 seconds. A batch that overlaps someone else's request is discarded and resent.
@@ -50,7 +60,7 @@ Click an item for its **heatmap**: 7 days × six 4-hour blocks (your local time)
 | `/tides ignore <link>` / `unignore` | Never record or show an item |
 | `/tides autoscan`, `autofull`, `autoopen` `[on\|off]` | Quick scan / full scan / window when the AH opens (all on) |
 | `/tides unlearned [on\|off]` | Also track crafts of recipes you haven't learned |
-| `/tides threshold <buy%> [sell%]` | How far from typical counts as "buy/sell now" (default 7) |
+| `/tides threshold <buy%> [sell%]` | How far from the expected price counts as "buy/sell now", and how big earlier dips/spikes must be to count (default 7) |
 | `/tides retention <days>` | History length (default 120, minimum 14) |
 | `/tides tooltip [on\|off]`, `progress <milestones\|all\|off>` | Tooltip lines; chat progress during scans |
 | `/tides stats`, `debug` | Data size and coverage; client and API check |
@@ -61,3 +71,8 @@ Click an item for its **heatmap**: 7 days × six 4-hour blocks (your local time)
 ## Prior art
 
 Similar ideas exist on CurseForge (AH Price Tracker, TreenAH, AuctionTrends, HarvestProfit, TokenTrend: weekday/hour grids, best sell times). Auction Tides differs in three ways. It takes the trend out before looking for weekly patterns. It borrows group patterns while an item's own data is thin. And it ties the timing to your recipes: what to buy now, what to craft now, and when to sell.
+
+## Tests
+
+- `luajit tests/trend_sim.lua`: five synthetic markets (steady with dips that recover, falling 8% a week, falling with a dip, rising with a dip, staircase down) and the verdict each one must get, with stand-ins for the WoW API.
+- Sandbox use case `AuctionTides/trends` (in `addon-sandbox/profile/usecases/`): four weeks of generated prices for five materials, the Now tab's Buy / Cheap but wait / Sell sections, the chart and the Pattern/Chart toggle.

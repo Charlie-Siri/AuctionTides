@@ -10,6 +10,13 @@
 -- Sparse data: you only scan when you're at the AH, so many cells have few samples. Each item's cell is blended
 -- with the pattern of its group (all Herbs, all your Alchemy crafts...) in proportion to how many samples the item
 -- has there (empirical Bayes shrinkage): a new item follows its group, an item with lots of data follows itself.
+--
+-- Trend: a price below its 2-week median is no bargain if the item keeps falling. So each item also gets a trend
+-- line (Theil-Sen: the median slope between every pair of days, which ignores outliers) through its daily prices
+-- with the weekly pattern taken out. "Below usual" then means below where the trend line plus this time of the
+-- week's usual offset says the price should be now. And its history is searched for earlier dips and spikes of the
+-- same size: did the price go up again (or fall back) in the next 4 days? That record decides whether a buy is a
+-- dip that recovers ("rebound"), a falling market ("wait"), or not proven yet.
 local _, ns = ...
 local log = ns.Logger("Analysis")
 
@@ -25,6 +32,17 @@ local SHRINK = 3             -- group weight, in samples
 local GROUP_MIN = 6          -- group cells need this many samples to be used
 local FRESH_HOURS = 2        -- the newest price counts as "now" for this long
 local AH_CUT = 0.05
+local TREND_HOURS = 14 * 24  -- the trend line fits this much history
+local TREND_MIN_DAYS = 4     -- days with prices needed for a trend
+local TREND_MIN_SPAN = 5     -- and they must span this many days
+local TREND_FLAT = 0.03      -- under 3% a week either way counts as flat
+local TREND_AGREE = 0.65     -- share of day pairs that must agree with the slope's direction
+local TREND_REACH = 48       -- hours the trend line may be extended past its last day
+local REF_HOURS = 7 * 24     -- a past dip/spike is measured against the week before it
+local AFTER_MIN, AFTER_MAX = 12, 96   -- and judged by the prices 12 h to 4 days later
+local REBOUND_UP = 1.05      -- "went up again": later prices at least 5% above the dip price (covers the AH cut)
+local REBOUND_DOWN = 0.97    -- "kept falling": later prices 3%+ below it
+ns.TREND_HOURS, ns.AFTER_MAX = TREND_HOURS, AFTER_MAX
 
 ns.BLOCKS, ns.BLOCK_HOURS, ns.CELLS = BLOCKS, BLOCK_HOURS, CELLS
 ns.DAYS = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
@@ -137,6 +155,101 @@ local function Seasonal(s, valueOf, cellLists)
     return used
 end
 
+-- The item's own seasonal offset for an hour (0 where it has too few samples to say).
+local function OwnIndex(r, h)
+    local c = r.cell[ns.CellOf(h)]
+    return (c and c.n >= 3) and c.m or 0
+end
+
+-- Trend line over the last 2 weeks: daily medians of ln(price) minus the seasonal offset, Theil-Sen slope.
+local function Trend(s, r, now)
+    local byDay = {}
+    for i = 1, #s.h do
+        if s.p[i] > 0 and now - s.h[i] <= TREND_HOURS then
+            local d = math.floor(s.h[i] / 24)
+            byDay[d] = byDay[d] or {}
+            table.insert(byDay[d], math.log(s.p[i]) - OwnIndex(r, s.h[i]))
+        end
+    end
+    local xs = {}
+    for d in pairs(byDay) do xs[#xs + 1] = d end
+    table.sort(xs)
+    if #xs < TREND_MIN_DAYS or xs[#xs] - xs[1] < TREND_MIN_SPAN then return nil end
+    local ys = {}
+    for k, d in ipairs(xs) do ys[k] = Median(byDay[d]) end
+    local slopes = {}
+    for a = 1, #xs - 1 do
+        for b = a + 1, #xs do slopes[#slopes + 1] = (ys[b] - ys[a]) / (xs[b] - xs[a]) end
+    end
+    local slope = Median(slopes)
+    local agree = 0
+    for _, v in ipairs(slopes) do if (v > 0) == (slope > 0) and v ~= 0 then agree = agree + 1 end end
+    local res = {}
+    for k = 1, #xs do res[k] = ys[k] - slope * (xs[k] + 0.5) end
+    local t = { slope = slope, perWeek = math.exp(slope * 7) - 1, days = #xs, agree = agree / #slopes,
+        intercept = Median(res), firstHour = xs[1] * 24, lastHour = (xs[#xs] + 1) * 24 }
+    if t.agree >= TREND_AGREE and t.perWeek <= -TREND_FLAT then t.state = "falling"
+    elseif t.agree >= TREND_AGREE and t.perWeek >= TREND_FLAT then t.state = "rising"
+    else t.state = "flat" end
+    return t
+end
+
+-- The trend line's price (no weekly offset) at an hour; not extended more than 2 days past its data.
+function ns.TrendPrice(t, hour)
+    return math.exp(t.intercept + t.slope * math.min(hour, t.lastHour + TREND_REACH) / 24)
+end
+
+-- Earlier dips and spikes as big as the buy/sell thresholds, and what the price did in the 4 days after each.
+local function Episodes(s, r)
+    local set = ns.db.settings
+    local dipAt, spikeAt = math.log(1 - set.buyThreshold), math.log(1 + set.sellThreshold)
+    local H, V, P = {}, {}, {}
+    for i = 1, #s.h do
+        if s.p[i] > 0 then
+            H[#H + 1], P[#P + 1] = s.h[i], s.p[i]
+            V[#V + 1] = math.log(s.p[i]) - OwnIndex(r, s.h[i])
+        end
+    end
+    local dips = { n = 0, up = 0, down = 0, moves = {} }
+    local spikes = { n = 0, back = 0, higher = 0, moves = {} }
+    local lastDip, lastSpike = -math.huge, -math.huge
+    local lo, sum = 1, 0
+    for i = 1, #H do
+        -- trailing week before sample i: [H[i] - REF_HOURS, H[i])
+        if i > 1 then sum = sum + V[i - 1] end
+        while lo < i and H[lo] < H[i] - REF_HOURS do sum = sum - V[lo]; lo = lo + 1 end
+        local count = i - lo
+        if count >= 4 and H[i - 1] - H[lo] >= 24 then
+            local dev = V[i] - sum / count
+            local isDip = dev <= dipAt and H[i] - lastDip >= 24
+            local isSpike = dev >= spikeAt and H[i] - lastSpike >= 24
+            if isDip or isSpike then
+                local after = {}
+                for j = i + 1, #H do
+                    if H[j] > H[i] + AFTER_MAX then break end
+                    if H[j] > H[i] + AFTER_MIN then after[#after + 1] = P[j] end
+                end
+                if #after > 0 then
+                    local move = Median(after) / P[i]
+                    if isDip then
+                        lastDip = H[i]
+                        dips.n = dips.n + 1
+                        dips.moves[#dips.moves + 1] = move - 1
+                        if move >= REBOUND_UP then dips.up = dips.up + 1 elseif move <= REBOUND_DOWN then dips.down = dips.down + 1 end
+                    else
+                        lastSpike = H[i]
+                        spikes.n = spikes.n + 1
+                        spikes.moves[#spikes.moves + 1] = move - 1
+                        if move <= 1 / REBOUND_UP then spikes.back = spikes.back + 1 elseif move >= 1 / REBOUND_DOWN then spikes.higher = spikes.higher + 1 end
+                    end
+                end
+            end
+        end
+    end
+    dips.median, spikes.median = Median(dips.moves), Median(spikes.moves)
+    return dips, spikes
+end
+
 function ns.Analyze(itemID)
     local r = cache[itemID]
     if r and r.version == ns.dataVersion then return r end
@@ -174,6 +287,8 @@ function ns.Analyze(itemID)
         local j = r.lastPriced
         r.lastPrice = { h = s.h[j], p = s.p[j], q = s.q[j], d = s.d[j] }
     end
+    r.trend = Trend(s, r, now)
+    r.dips, r.spikes = Episodes(s, r)
     cache[itemID] = r
     return r
 end
@@ -294,21 +409,30 @@ function ns.Advice(itemID)
     elseif r.used >= 12 and r.weeks >= 2 then a.confidence = "medium"
     else a.confidence = "low" end
 
+    -- Where the price should be now: the trend line plus this time of the week's usual offset (without a trend,
+    -- the 2-week typical plus that offset). A price that just follows a falling market is not "below usual".
+    local t = r.trend
+    if t then a.expected = ns.TrendPrice(t, nowHour) * math.exp(a.est[a.nowCell] or 0)
+    elseif r.typical then a.expected = r.typical * (1 + (a.nowPct or 0)) end
+    a.trend = t
+
     -- The newest price, if it's recent enough to count as "now".
     local lp = r.lastPrice
-    if lp and r.typical and nowHour - lp.h <= FRESH_HOURS then
+    if lp and a.expected and nowHour - lp.h <= FRESH_HOURS then
         a.price = lp.p
-        a.dev = lp.p / r.typical - 1
+        a.dev = lp.p / a.expected - 1
+        a.devTypical = r.typical and lp.p / r.typical - 1
     end
     a.unlisted = r.last and r.last.p == 0 and nowHour - r.last.h <= FRESH_HOURS
 
     local s = ns.db.settings
     local stack = math.min(ns.ItemStack(itemID), ns.DEPTH)
     a.lot = stack
+    local vs = t and "where its trend says it should be now" or "its usual price for this time"
     if a.dev and a.dev <= -s.buyThreshold then
-        a.action, a.reason = "buy", ("%d%% below its 2-week typical"):format(math.floor(-a.dev * 100 + 0.5))
+        a.action, a.reason = "buy", ("%d%% below %s"):format(math.floor(-a.dev * 100 + 0.5), vs)
     elseif a.dev and a.dev >= s.sellThreshold then
-        a.action, a.reason = "sell", ("%d%% above its 2-week typical"):format(math.floor(a.dev * 100 + 0.5))
+        a.action, a.reason = "sell", ("%d%% above %s"):format(math.floor(a.dev * 100 + 0.5), vs)
     elseif a.unlisted and r.typical then
         a.action, a.reason = "sell", "nobody is selling it right now"
     elseif not a.dev and a.buyCell and a.nowPct and a.buyPct <= -0.04 and a.nowPct <= a.buyPct + 0.01 then
@@ -316,13 +440,78 @@ function ns.Advice(itemID)
     elseif not a.dev and a.sellCell and a.nowPct and a.sellPct >= 0.04 and a.nowPct >= a.sellPct - 0.01 then
         a.action, a.reason, a.seasonal = "sell", "this is usually its most expensive time (no fresh price: scan to confirm)", true
     end
+    if a.action == "buy" then ns.BuyVerdict(a)
+    elseif a.action == "sell" then ns.SellVerdict(a) end
     if a.action and r.typical then
-        local price = a.price or (r.typical * (1 + (a.nowPct or 0)))
-        a.impact = math.abs(price - r.typical) * stack
+        local price = a.price or a.expected or r.typical
+        a.impact = math.abs(price - (a.expected or r.typical)) * stack
         if a.unlisted then a.impact = r.typical * stack * 0.2 end
     end
     adviceCache[itemID] = a
     return a
+end
+
+---------------------------------------------------------------------------
+-- Verdicts: will it go up again after you buy? (and for sales: will it fall back?)
+---------------------------------------------------------------------------
+local function P(v) return ("%+.0f%%"):format(v * 100) end
+
+-- One line about the trend, for the detail panel and chat.
+function ns.TrendText(t)
+    if not t then return nil end
+    local word = t.state == "falling" and "|cffff6060falling|r" or t.state == "rising" and "|cff40ff40rising|r" or "flat"
+    return ("Trend %s, %s a week over %d days with prices (%d%% of day pairs agree)"):format(word, P(t.perWeek), t.days,
+        math.floor(t.agree * 100 + 0.5))
+end
+
+-- a.signal for a buy: "rebound" (dip in a steady or rising market that has recovered before), "unproven" (no record
+-- yet) or, turning the action into "wait", a falling market or dips that kept falling.
+function ns.BuyVerdict(a)
+    local t, d = a.r.trend, a.r.dips
+    local rate = d.n > 0 and d.up / d.n or nil
+    local record = d.n > 0 and ("after %d earlier dip%s like this it went up again %d time%s (median %s within 4 days)"):format(
+        d.n, d.n == 1 and "" or "s", d.up, d.up == 1 and "" or "s", P(d.median or 0)) or nil
+    if t and t.state == "falling" then
+        a.action, a.signal = "wait", "falling"
+        a.evidence = ("the price is falling %s a week, so it will likely be cheaper later: wait until it levels off"):format(P(-t.perWeek):gsub("^%+", ""))
+        a.short = ("falling %d%%/wk"):format(math.floor(-t.perWeek * 100 + 0.5))
+    elseif d.n >= 3 and rate < 0.4 then
+        a.action, a.signal = "wait", "dropping"
+        a.evidence = record .. ": dips like this usually kept going"
+        a.short = ("up %d of %d"):format(d.up, d.n)
+    elseif (d.n >= 3 and rate >= 0.6) or (t and t.state == "rising" and (d.n < 3 or rate >= 0.4)) then
+        a.signal = "rebound"
+        local parts = {}
+        if d.n >= 3 then parts[#parts + 1] = record end
+        if t and t.state == "rising" then parts[#parts + 1] = ("the trend is rising %s a week"):format(P(t.perWeek)) end
+        a.evidence = table.concat(parts, ", and ")
+        a.short = d.n >= 3 and ("rebounds %d/%d"):format(d.up, d.n) or "rising trend"
+    else
+        a.signal = "unproven"
+        a.evidence = (record and (record .. ": a mixed record") or "no earlier dips like this to learn from yet")
+            .. (t and "; the trend is flat" or "; not enough days for a trend yet")
+        a.short = "unproven"
+    end
+end
+
+-- a.signal for a sale: "rising" (it may still go up: holding could pay more), "fallsback" (spikes like this
+-- faded before: sell now), or nothing to add.
+function ns.SellVerdict(a)
+    local t, sp = a.r.trend, a.r.spikes
+    if t and t.state == "rising" then
+        a.signal = "rising"
+        a.evidence = ("the price is still rising %s a week: holding a few days may pay more"):format(P(t.perWeek))
+        a.short = ("rising %d%%/wk"):format(math.floor(t.perWeek * 100 + 0.5))
+    elseif sp.n >= 3 and sp.back / sp.n >= 0.6 then
+        a.signal = "fallsback"
+        a.evidence = ("after %d earlier spikes like this it fell back %d times (median %s within 4 days): sell while it lasts"):format(
+            sp.n, sp.back, P(sp.median or 0))
+        a.short = ("fades %d/%d"):format(sp.back, sp.n)
+    elseif t and t.state == "falling" then
+        a.signal = "falling"
+        a.evidence = ("the market is falling %s a week: selling sooner beats later"):format(P(-t.perWeek):gsub("^%+", ""))
+        a.short = "falling: sell"
+    end
 end
 
 ns.settingsVersion = 0
@@ -393,7 +582,7 @@ end
 -- The "Now" view: actions for this hour
 ---------------------------------------------------------------------------
 function ns.NowActions()
-    local buy, sell, craft, soon = {}, {}, {}, {}
+    local buy, sell, craft, soon, wait = {}, {}, {}, {}, {}
     local seen = {}
     for _, cat in ipairs({ "reagent", "craft" }) do
         for _, id in ipairs(ns.ListItems(cat)) do
@@ -403,7 +592,8 @@ function ns.NowActions()
                 if a then
                     local entry = { itemID = id, cat = cat, a = a }
                     if a.action == "buy" then buy[#buy + 1] = entry
-                    elseif a.action == "sell" then sell[#sell + 1] = entry end
+                    elseif a.action == "sell" then sell[#sell + 1] = entry
+                    elseif a.action == "wait" then wait[#wait + 1] = entry end
                     -- Coming up in the next 24 h: an item's best buy/sell time, if timing matters for it.
                     if a.buyCell and a.buyPct <= -0.05 and a.r.typical then
                         local h = ns.HoursUntil(a.buyCell)
@@ -430,14 +620,20 @@ function ns.NowActions()
         end
     end
     local function byImpact(x, y) return ((x.impact or (x.a and x.a.impact)) or 0) > ((y.impact or (y.a and y.a.impact)) or 0) end
-    table.sort(buy, byImpact)
+    -- Proven rebounds first, then by how much money is at stake.
+    table.sort(buy, function(x, y)
+        local px, py = x.a.signal == "rebound" and 1 or 0, y.a.signal == "rebound" and 1 or 0
+        if px ~= py then return px > py end
+        return byImpact(x, y)
+    end)
     table.sort(sell, byImpact)
+    table.sort(wait, byImpact)
     table.sort(craft, byImpact)
     table.sort(soon, function(x, y)
         if x.hours ~= y.hours then return x.hours < y.hours end
         return (x.impact or 0) > (y.impact or 0)
     end)
-    return { buy = buy, sell = sell, craft = craft, soon = soon }
+    return { buy = buy, sell = sell, craft = craft, soon = soon, wait = wait }
 end
 
 ---------------------------------------------------------------------------
@@ -455,8 +651,10 @@ function ns.PrintItem(itemID)
     else
         print("  Not enough data yet for day/time patterns: scan at different times of the day and week.")
     end
-    if a.price then print(("  Now: %s (%s vs typical)"):format(ns.Money(a.price), ns.Pct(a.dev, true))) end
-    if a.action then print(("  -> %s: %s"):format(a.action:upper(), a.reason)) end
+    if a.price then print(("  Now: %s (%s vs expected now, %s vs 2-week typical)"):format(ns.Money(a.price),
+        ns.Pct(a.dev, true), ns.Pct(a.devTypical or a.dev, true))) end
+    if a.trend then print("  " .. ns.TrendText(a.trend) .. ".") end
+    if a.action then print(("  -> %s: %s%s."):format(a.action:upper(), a.reason, a.evidence and ("; " .. a.evidence) or "")) end
     local m = ns.CraftMargin(itemID)
     if m and m.marginNow then
         print(("  Craft: cost %s, sells %s, margin now %s, with best timing %s"):format(ns.Money(m.cost),
@@ -472,10 +670,14 @@ function ns.PrintBest()
         for i = 1, math.min(limit, #entries) do print("  " .. fmt(entries[i])) end
     end
     list("|cff40ff40Buy now:|r", now.buy, 6, function(e)
-        return ("%s %s - %s"):format(ns.ItemLink(e.itemID), e.a.price and ns.Money(e.a.price) or "", e.a.reason)
+        return ("%s %s - %s; %s"):format(ns.ItemLink(e.itemID), e.a.price and ns.Money(e.a.price) or "", e.a.reason, e.a.evidence or "")
     end)
     list("|cffffd040Sell now:|r", now.sell, 6, function(e)
-        return ("%s %s - %s"):format(ns.ItemLink(e.itemID), e.a.price and ns.Money(e.a.price) or "", e.a.reason)
+        return ("%s %s - %s%s"):format(ns.ItemLink(e.itemID), e.a.price and ns.Money(e.a.price) or "", e.a.reason,
+            e.a.evidence and ("; " .. e.a.evidence) or "")
+    end)
+    list("|cffff6060Cheap but wait:|r", now.wait, 4, function(e)
+        return ("%s %s - %s"):format(ns.ItemLink(e.itemID), e.a.price and ns.Money(e.a.price) or "", e.a.evidence or "")
     end)
     list("|cff80c0ffCraft and sell now:|r", now.craft, 5, function(e)
         return ("%s margin %s each craft"):format(ns.ItemLink(e.itemID), ns.Money(e.m.marginNow))
@@ -484,7 +686,7 @@ function ns.PrintBest()
         return ("%s %s %s (%s)"):format(e.kind == "buy" and "Buy" or "Sell", ns.ItemLink(e.itemID), ns.WhenText(e.cell),
             ns.Pct(e.pct, e.kind == "buy"))
     end)
-    if #now.buy + #now.sell + #now.craft + #now.soon == 0 then
+    if #now.buy + #now.sell + #now.craft + #now.soon + #now.wait == 0 then
         ns.Print("Nothing stands out right now. %s", ns.LastScan() and "Patterns need a couple of weeks of scans at different times."
             or "Open the Auction House to record your first scan.")
     end

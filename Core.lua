@@ -22,6 +22,7 @@ local DB_DEFAULTS = {
         autoOpen = true,       -- open the window on the Now tab when the AH opens (and close it with the AH)
         progressChat = "milestones",
         tab = "now",
+        detailView = "chart",  -- item detail: "chart" (price, trend) or "pattern" (day x time heatmap)
         allChars = false,      -- lists show every tracked item, not just this character's
         window = {},
     },

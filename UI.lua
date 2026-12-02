@@ -1,5 +1,6 @@
 -- UI: one window. Left: a list (Now / Reagents / Crafts / Patterns). Right: the selected item's or group's
--- day x time heatmap with its best times to buy and sell.
+-- day x time heatmap with its best times to buy and sell, or (Chart) the item's price over two weeks with its
+-- trend line, and the verdict: will it go up again after you buy?
 local _, ns = ...
 local log = ns.Logger("UI")
 
@@ -8,6 +9,8 @@ local LIST_W = 470
 local ROW_H = 18
 local TOP = -96
 local CELL_W, CELL_H, LABEL_W = 46, 22, 34
+local CHART_BUCKET = 4        -- hours per chart point (median of the samples in it)
+local CHART_LEFT = 50         -- room for the price labels
 
 local TABS = {
     { key = "now", label = "Now", tip = "What to buy, sell and craft this hour, and what's coming up in the next 24 hours." },
@@ -29,6 +32,8 @@ local C3_LEFT, C3_W = 368, 82
 local frame, scroll, content, statusText, emptyText, quickButton, fullButton, allCheck
 local headers, tabButtons, rows = {}, {}, {}
 local detail = {}
+local chart = {}
+local CreateChart
 local selected = nil     -- { kind = "item", id = } | { kind = "group", key = }
 local rowData = {}
 
@@ -175,21 +180,37 @@ local function BuildNow()
             rowData[#rowData + 1] = d
         end
     end
-    section("|cff40ff40Buy now|r", now.buy, "Fresh prices clearly below the item's usual price, or the hour it's usually cheapest.",
+    local SIGNAL = { rebound = "|cff40ff40", unproven = "|cffffd040", falling = "|cffff6060", dropping = "|cffff6060",
+        rising = "|cffffd040", fallsback = "|cff40ff40" }
+    local function Signal(a, fallback)
+        if a.short then return (SIGNAL[a.signal] or "") .. a.short .. "|r" end
+        return fallback
+    end
+    section("|cff40ff40Buy now|r", now.buy, "Fresh prices clearly below where the item's trend says they should be (or its usual cheapest hour). "
+        .. "Green \"rebounds\": earlier dips like this went up again, or the trend is rising. Yellow \"unproven\": no record yet.",
         function(d, e)
             local a = e.a
-            d.c1 = ns.Money(a.price or (a.r.typical and a.r.typical * (1 + (a.nowPct or 0))))
+            d.c1 = ns.Money(a.price or a.expected)
             d.c2 = ns.Pct(a.dev or a.nowPct, true)
-            d.c3 = a.seasonal and "usual low time" or "below usual"
-            d.tip = "Buy: " .. a.reason
+            d.c3 = Signal(a, a.seasonal and "usual low time" or "below usual")
+            d.tip = ("Buy: %s.\n%s."):format(a.reason, a.evidence or "")
+        end)
+    section("|cffff6060Cheap, but wait|r", now.wait, "Below usual, but the price is falling (or earlier dips like this kept going): "
+        .. "it will likely be cheaper later. Not a buy yet.",
+        function(d, e)
+            local a = e.a
+            d.c1 = ns.Money(a.price or a.expected)
+            d.c2 = Gray(("%+.0f%%"):format((a.dev or a.nowPct or 0) * 100))   -- cheap, but not good news
+            d.c3 = Signal(a, "falling")
+            d.tip = ("Wait: %s, but %s."):format(a.reason, a.evidence or "")
         end)
     section("|cffffd040Sell now|r", now.sell, "Fresh prices clearly above usual, nobody selling, or the hour it usually sells highest.",
         function(d, e)
             local a = e.a
-            d.c1 = a.unlisted and Gray("none listed") or ns.Money(a.price or (a.r.typical and a.r.typical * (1 + (a.nowPct or 0))))
+            d.c1 = a.unlisted and Gray("none listed") or ns.Money(a.price or a.expected)
             d.c2 = a.unlisted and "" or ns.Pct(a.dev or a.nowPct, false)
-            d.c3 = a.unlisted and "no competition" or (a.seasonal and "usual high time" or "above usual")
-            d.tip = "Sell: " .. a.reason
+            d.c3 = a.unlisted and "no competition" or Signal(a, a.seasonal and "usual high time" or "above usual")
+            d.tip = "Sell: " .. a.reason .. (a.evidence and (".\n" .. a.evidence .. ".") or "")
         end)
     section("|cff80c0ffCraft and sell now|r", now.craft, "Your recipes whose sale (after the 5% AH cut) beats the reagent cost right now.",
         function(d, e)
@@ -294,6 +315,213 @@ local function PctColor(pct, faded)
     return 0.25 + 0.6 * k, 0.2, 0.15, a                                           -- pricier: red
 end
 
+local PATTERN_LEGEND = "|cff40c040green|r cheaper than usual (buy)  ·  |cffd04040red|r pricier (sell)  ·  faded = from its group  ·  |cffffd933box|r = now"
+local TREND_COLOR = { falling = { 1, 0.35, 0.35 }, rising = { 0.3, 1, 0.3 }, flat = { 0.75, 0.75, 0.75 } }
+
+local function View() return ns.db.settings.detailView or "chart" end
+
+-- Short money for axis labels: 12.5g, 34s, 7c.
+local function ShortMoney(c)
+    if c >= 100000 then return ("%dg"):format(math.floor(c / 10000 + 0.5)) end
+    if c >= 10000 then return ("%.1fg"):format(c / 10000) end
+    if c >= 100 then return ("%ds"):format(math.floor(c / 100 + 0.5)) end
+    return ("%dc"):format(math.floor(c + 0.5))
+end
+
+---------------------------------------------------------------------------
+-- Chart: price over two weeks, trend line, typical price
+---------------------------------------------------------------------------
+CreateChart = function(p, top)
+    local f = CreateFrame("Frame", nil, p)
+    f:SetPoint("TOPLEFT", p, "TOPLEFT", 8, top)
+    f:SetPoint("RIGHT", p, "RIGHT", -8, 0)
+    f:SetHeight(7 * CELL_H + 12)
+    chart.frame = f
+    local plot = CreateFrame("Frame", nil, f)
+    plot:SetPoint("TOPLEFT", f, "TOPLEFT", CHART_LEFT, -6)
+    plot:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -4, 16)
+    local bg = plot:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0, 0, 0, 0.35)
+    chart.plot = plot
+    chart.canLine = plot.CreateLine ~= nil
+    chart.grid, chart.yl, chart.xl = {}, {}, {}
+    for i = 1, 3 do
+        local g = plot:CreateTexture(nil, "BORDER")
+        g:SetColorTexture(1, 1, 1, 0.07)
+        g:SetHeight(1)
+        g:SetPoint("LEFT"); g:SetPoint("RIGHT")
+        chart.grid[i] = g
+        local yl = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        yl:SetJustifyH("RIGHT")
+        yl:SetWidth(CHART_LEFT - 4)
+        chart.yl[i] = yl
+        local xl = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        chart.xl[i] = xl
+    end
+    chart.xl[1]:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -2)
+    chart.xl[2]:SetPoint("TOP", plot, "BOTTOM", 0, -2)
+    chart.xl[3]:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -2)
+    chart.empty = plot:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    chart.empty:SetPoint("CENTER")
+    chart.empty:SetWidth(240)
+    chart.nowDot = plot:CreateTexture(nil, "OVERLAY")
+    chart.nowDot:SetSize(6, 6)
+    chart.nowDot:SetColorTexture(1, 0.85, 0.2, 1)
+    chart.lines, chart.dots = {}, {}
+    chart.used, chart.dotsUsed = 0, 0
+
+    -- Hover: the nearest point's time, price and supply.
+    f:EnableMouse(true)
+    f:SetScript("OnEnter", function(self) self.hover = true end)
+    f:SetScript("OnLeave", function(self) self.hover = false; GameTooltip:Hide() end)
+    f:SetScript("OnUpdate", function(self)
+        if not self.hover or not chart.points or #chart.points == 0 then return end
+        local x = GetCursorPosition() / self:GetEffectiveScale() - (plot:GetLeft() or 0)
+        local best
+        for _, pt in ipairs(chart.points) do
+            if not best or math.abs(pt.x - x) < math.abs(best.x - x) then best = pt end
+        end
+        if best and best ~= self.shownPoint then
+            self.shownPoint = best
+            GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+            GameTooltip:AddLine(date("%a %d %b, %H:00", best.hour * 3600))
+            GameTooltip:AddLine(("Cheapest listing %s"):format(ns.Money(best.price)), 1, 1, 1)
+            if best.qty then GameTooltip:AddLine(("%d listed"):format(best.qty), 0.8, 0.8, 0.8) end
+            if best.trend then GameTooltip:AddLine(("Trend line %s"):format(ns.Money(best.trend)), 0.8, 0.8, 0.8) end
+            GameTooltip:Show()
+        end
+    end)
+end
+
+-- A straight segment between two plot points (x, y from the plot's bottom-left). Without Line objects on the
+-- client, only the end point is marked with a dot.
+local function Dot(x, y, r, g, b, size)
+    chart.dotsUsed = chart.dotsUsed + 1
+    local d = chart.dots[chart.dotsUsed]
+    if not d then d = chart.plot:CreateTexture(nil, "ARTWORK"); chart.dots[chart.dotsUsed] = d end
+    d:SetSize(size or 2, size or 2)
+    d:SetColorTexture(r, g, b, 1)
+    d:ClearAllPoints()
+    d:SetPoint("CENTER", chart.plot, "BOTTOMLEFT", x, y)
+    d:Show()
+end
+
+local function Segment(x1, y1, x2, y2, r, g, b, a, thick)
+    if not chart.canLine then return Dot(x2, y2, r, g, b, 2) end
+    chart.used = chart.used + 1
+    local l = chart.lines[chart.used]
+    if not l then l = chart.plot:CreateLine(nil, "ARTWORK"); chart.lines[chart.used] = l end
+    l:SetColorTexture(r, g, b, a or 1)
+    l:SetThickness(thick or 1.5)
+    l:SetStartPoint("BOTTOMLEFT", chart.plot, x1, y1)
+    l:SetEndPoint("BOTTOMLEFT", chart.plot, x2, y2)
+    l:Show()
+end
+
+local function Dashed(x1, y1, x2, y2, r, g, b, a)
+    local len = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
+    local steps = math.max(1, math.floor(len / 8))
+    for i = 0, steps - 1 do
+        local t1, t2 = i / steps, (i + 0.5) / steps
+        Segment(x1 + (x2 - x1) * t1, y1 + (y2 - y1) * t1, x1 + (x2 - x1) * t2, y1 + (y2 - y1) * t2, r, g, b, a, 1)
+    end
+end
+
+local function ClearChart()
+    for i = 1, chart.used do chart.lines[i]:Hide() end
+    for i = 1, chart.dotsUsed do chart.dots[i]:Hide() end
+    chart.used, chart.dotsUsed = 0, 0
+    chart.points = nil
+    chart.nowDot:Hide()
+    chart.empty:SetText("")
+    for i = 1, 3 do chart.yl[i]:SetText(""); chart.xl[i]:SetText("") end
+end
+
+-- Returns the legend text.
+local function DrawChart(id, a)
+    ClearChart()
+    local s = ns.Series(id)
+    local now = ns.HourNow()
+    local from = now - ns.TREND_HOURS
+    -- 4-hour points: the median of the cheapest-listing prices in each bucket.
+    local buckets, order = {}, {}
+    for i = 1, s and #s.h or 0 do
+        if s.h[i] >= from and s.p[i] > 0 then
+            local k = math.floor(s.h[i] / CHART_BUCKET)
+            if not buckets[k] then buckets[k] = { prices = {}, qty = {} }; order[#order + 1] = k end
+            table.insert(buckets[k].prices, s.p[i])
+            table.insert(buckets[k].qty, s.q[i])
+        end
+    end
+    table.sort(order)
+    local pts = {}
+    for _, k in ipairs(order) do
+        local hour = k * CHART_BUCKET + CHART_BUCKET / 2
+        pts[#pts + 1] = { hour = hour, price = ns.Median(buckets[k].prices), qty = math.floor(ns.Median(buckets[k].qty) + 0.5) }
+    end
+    if #pts < 2 then
+        chart.empty:SetText("Not enough prices in the last two weeks for a chart yet. Each visit to the AH adds a point.")
+        return "Chart: the price over the last two weeks, with its trend line."
+    end
+    local t, typical = a and a.trend, a and a.r.typical
+    local x0 = math.max(from, pts[1].hour - CHART_BUCKET)
+    local x1 = now + 1
+    local lo, hi = math.huge, -math.huge
+    local function Include(v) if v then lo = math.min(lo, v); hi = math.max(hi, v) end end
+    for _, pt in ipairs(pts) do Include(pt.price) end
+    Include(typical)
+    if t then
+        Include(ns.TrendPrice(t, math.max(x0, t.firstHour)))
+        Include(ns.TrendPrice(t, x1))
+    end
+    if hi <= lo then lo, hi = lo * 0.95, hi * 1.05 end
+    local pad = (hi - lo) * 0.08
+    lo, hi = math.max(0, lo - pad), hi + pad
+    local W, H = chart.plot:GetWidth(), chart.plot:GetHeight()
+    local function X(hour) return (hour - x0) / (x1 - x0) * W end
+    local function Y(price) return (price - lo) / (hi - lo) * H end
+
+    for i, v in ipairs({ hi, (hi + lo) / 2, lo }) do
+        local y = Y(v)
+        chart.grid[i]:ClearAllPoints()
+        chart.grid[i]:SetPoint("LEFT", chart.plot, "BOTTOMLEFT", 0, y)
+        chart.grid[i]:SetPoint("RIGHT", chart.plot, "BOTTOMRIGHT", 0, y)
+        chart.yl[i]:ClearAllPoints()
+        chart.yl[i]:SetPoint("RIGHT", chart.plot, "BOTTOMLEFT", -4, y)
+        chart.yl[i]:SetText(ShortMoney(v))
+    end
+    chart.xl[1]:SetText(date("%a %d", x0 * 3600))
+    chart.xl[2]:SetText(date("%a %d", (x0 + x1) / 2 * 3600))
+    chart.xl[3]:SetText("now")
+
+    -- 2-week typical (dashed), trend line, then the price on top.
+    if typical then Dashed(0, Y(typical), W, Y(typical), 0.6, 0.6, 0.6, 0.8) end
+    local legend = { "|cffe6e6e6white|r price" }
+    if t then
+        local c = TREND_COLOR[t.state]
+        local tFrom = math.max(x0, t.firstHour)
+        Segment(X(tFrom), Y(ns.TrendPrice(t, tFrom)), X(x1), Y(ns.TrendPrice(t, x1)), c[1], c[2], c[3], 0.9, 2)
+        legend[#legend + 1] = ("%strend %+.0f%%/wk|r"):format(t.state == "falling" and "|cffff6060" or t.state == "rising" and "|cff40ff40" or "|cffbfbfbf",
+            t.perWeek * 100)
+    else
+        legend[#legend + 1] = Gray("no trend yet")
+    end
+    if typical then legend[#legend + 1] = "|cff999999dashes|r 2-week typical" end
+    for i, pt in ipairs(pts) do
+        pt.x, pt.y = X(pt.hour), Y(pt.price)
+        pt.trend = t and ns.TrendPrice(t, pt.hour) or nil
+        if i > 1 then Segment(pts[i - 1].x, pts[i - 1].y, pt.x, pt.y, 0.9, 0.9, 0.9, 1, 1.5) end
+    end
+    local last = pts[#pts]
+    chart.nowDot:ClearAllPoints()
+    chart.nowDot:SetPoint("CENTER", chart.plot, "BOTTOMLEFT", last.x, last.y)
+    chart.nowDot:Show()
+    legend[#legend + 1] = "|cffffd933dot|r latest"
+    chart.points = pts
+    return table.concat(legend, "  ·  ")
+end
+
 local function CreateDetail(parent)
     local p = CreateFrame("Frame", nil, parent)
     p:SetPoint("TOPLEFT", parent, "TOPLEFT", LIST_W + 34, TOP + 20)
@@ -308,7 +536,25 @@ local function CreateDetail(parent)
     detail.icon:SetPoint("TOPLEFT", 8, -8)
     detail.title = p:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     detail.title:SetPoint("TOPLEFT", 48, -8)
-    detail.title:SetPoint("RIGHT", p, "RIGHT", -8, 0)
+    detail.title:SetPoint("RIGHT", p, "RIGHT", -128, 0)
+
+    -- Pattern (day x time heatmap) or Chart (price over two weeks with its trend), for items.
+    detail.views = {}
+    for i, v in ipairs({ { key = "pattern", label = "Pattern", tip = "When it's usually cheap or expensive: day of the week x time of day." },
+        { key = "chart", label = "Chart", tip = "Its price over the last two weeks, the trend line, and the 2-week typical price." } }) do
+        local b = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+        b:SetSize(58, 20)
+        b:SetPoint("TOPRIGHT", p, "TOPRIGHT", -8 - (2 - i) * 60, -6)
+        b:SetText(v.label)
+        b.key = v.key
+        b:SetScript("OnClick", function()
+            ns.db.settings.detailView = v.key
+            log.info("Detail view: %s", v.key)
+            ns.Refresh()
+        end)
+        SimpleTooltip(b, v.label, v.tip)
+        detail.views[i] = b
+    end
     detail.title:SetJustifyH("LEFT")
     detail.title:SetWordWrap(false)
     detail.sub = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -368,11 +614,13 @@ local function CreateDetail(parent)
     end
     detail.outline = outline
 
+    CreateChart(p, gridTop)
+
     detail.legend = p:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     detail.legend:SetPoint("TOPLEFT", p, "TOPLEFT", 8, gridTop - 12 - 7 * CELL_H - 4)
     detail.legend:SetPoint("RIGHT", p, "RIGHT", -8, 0)
     detail.legend:SetJustifyH("LEFT")
-    detail.legend:SetText("|cff40c040green|r cheaper than usual (buy)  ·  |cffd04040red|r pricier (sell)  ·  faded = from its group  ·  |cffffd933box|r = now")
+    detail.legend:SetText(PATTERN_LEGEND)
 
     detail.body = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     detail.body:SetPoint("TOPLEFT", detail.legend, "BOTTOMLEFT", 0, -8)
@@ -414,13 +662,20 @@ local function DrawGrid(est, n, src, typical, qcell)
     end
 end
 
-local function ShowDetail(on)
-    for _, region in ipairs({ detail.icon, detail.title, detail.sub, detail.price, detail.legend, detail.body, detail.outline }) do
+-- on: show the panel; view: "pattern" (heatmap) or "chart"; toggles: show the Pattern/Chart buttons (items only).
+local function ShowDetail(on, view, toggles)
+    for _, region in ipairs({ detail.icon, detail.title, detail.sub, detail.price, detail.legend, detail.body }) do
         if on then region:Show() else region:Hide() end
     end
-    for _, t in ipairs(detail.cols) do if on then t:Show() else t:Hide() end end
-    for _, t in ipairs(detail.daysL) do if on then t:Show() else t:Hide() end end
-    for _, c in pairs(detail.cells) do if on then c:Show() else c:Hide() end end
+    local grid = on and view ~= "chart"
+    for _, t in ipairs(detail.cols) do if grid then t:Show() else t:Hide() end end
+    for _, t in ipairs(detail.daysL) do if grid then t:Show() else t:Hide() end end
+    for _, c in pairs(detail.cells) do if grid then c:Show() else c:Hide() end end
+    if grid then detail.outline:Show() else detail.outline:Hide() end
+    if on and view == "chart" then chart.frame:Show() else chart.frame:Hide() end
+    for _, b in ipairs(detail.views) do
+        if on and toggles then b:Show(); b:SetEnabled(b.key ~= view) else b:Hide() end
+    end
 end
 
 local function DayBlockLine(a)
@@ -442,7 +697,8 @@ local function DayBlockLine(a)
 end
 
 local function DrawItem(id)
-    ShowDetail(true)
+    local view = View()
+    ShowDetail(true, view, true)
     local a = ns.Advice(id)
     local cat, group = ns.Category(id)
     detail.icon:SetTexture(ns.ItemIcon(id))
@@ -451,6 +707,7 @@ local function DrawItem(id)
         detail.sub:SetText(("%s · %s"):format(group, cat))
         detail.price:SetText(Gray("No price history yet."))
         DrawGrid({}, nil, nil)
+        detail.legend:SetText(view == "chart" and DrawChart(id, nil) or PATTERN_LEGEND)
         detail.body:SetText("Open the Auction House: Auction Tides records a sample every time you're there (and whenever another addon scans).")
         return
     end
@@ -460,21 +717,36 @@ local function DrawItem(id)
     local priceLine = ("Typical %s"):format(ns.Money(r.typical))
     if a.price then
         priceLine = priceLine .. ("   Now %s (%s)"):format(ns.Money(a.price), ns.Pct(a.dev, cat == "reagent"))
+        if a.trend then priceLine = priceLine .. ("   Trend %s%+.0f%%/wk|r"):format(a.trend.state == "falling" and "|cffff6060"
+            or a.trend.state == "rising" and "|cff40ff40" or "", a.trend.perWeek * 100) end
     elseif a.unlisted then
         priceLine = priceLine .. "   Now |cffffd040none listed|r"
     elseif r.lastPrice then
         priceLine = priceLine .. Gray(("   Last %s, %s"):format(ns.Money(r.lastPrice.p), date("%a %H:%M", r.lastPrice.h * 3600)))
     end
-    if r.typicalQty then priceLine = priceLine .. Gray(("   ~%d listed"):format(r.typicalQty)) end
+    if r.typicalQty and not a.trend then priceLine = priceLine .. Gray(("   ~%d listed"):format(r.typicalQty)) end
     detail.price:SetText(priceLine)
 
     local own = {}
     for c = 1, ns.CELLS do own[c] = r.cell[c] and r.cell[c].n or 0 end
     DrawGrid(a.est, own, a.src, r.typical, r.qcell)
+    if view == "chart" then detail.outline:Hide() end   -- the heatmap's "now" box
+    detail.legend:SetText(view == "chart" and DrawChart(id, a) or PATTERN_LEGEND)
 
     local lines = {}
+    local ACTION = { buy = "|cff40ff40BUY NOW|r", sell = "|cffffd040SELL NOW|r", wait = "|cffff6060CHEAP, BUT WAIT|r" }
     if a.action then
-        lines[#lines + 1] = ("%s: %s."):format(a.action == "buy" and "|cff40ff40BUY NOW|r" or "|cffffd040SELL NOW|r", a.reason)
+        lines[#lines + 1] = ("%s: %s."):format(ACTION[a.action], a.reason)
+        if a.evidence then
+            local mark = (a.signal == "rebound" or a.signal == "fallsback") and "|cff40ff40Will it recover?|r "
+                or (a.signal == "unproven" and "|cffffd040Not proven yet:|r ") or (a.action == "wait" and "|cffff6060Why wait:|r ") or ""
+            lines[#lines + 1] = mark .. a.evidence .. "."
+        end
+    end
+    if a.trend then
+        lines[#lines + 1] = ns.TrendText(a.trend) .. "."
+    elseif view == "chart" then
+        lines[#lines + 1] = Gray("No trend yet: it needs prices on 4+ days spread over 5+ days in the last two weeks.")
     end
     if a.buyCell then
         lines[#lines + 1] = ("Best to |cff40ff40buy|r: %s %s, ~%s · %s"):format(ns.CellLabel(a.buyCell, true),
@@ -511,7 +783,8 @@ local function DrawItem(id)
 end
 
 local function DrawGroup(key)
-    ShowDetail(true)
+    ShowDetail(true, "pattern", false)
+    detail.legend:SetText(PATTERN_LEGEND)
     local cells, label
     local allCat = key:match("^all:(%a+)$")
     if allCat then
@@ -549,7 +822,7 @@ end
 local function DrawDetail()
     if selected and selected.kind == "item" then return DrawItem(selected.id) end
     if selected and selected.kind == "group" then return DrawGroup(selected.key) end
-    ShowDetail(false)
+    ShowDetail(false, "pattern", false)
     detail.title:Show()
     detail.body:Show()
     detail.title:SetText("Auction Tides")
