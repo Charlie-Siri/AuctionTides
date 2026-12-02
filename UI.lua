@@ -190,10 +190,31 @@ local function BuildNow()
         .. "Green \"rebounds\": earlier dips like this went up again, or the trend is rising. Yellow \"unproven\": no record yet.",
         function(d, e)
             local a = e.a
-            d.c1 = ns.Money(a.price or a.expected)
+            local price = a.price or a.expected
+            d.c1 = ns.Money(price)
             d.c2 = ns.Pct(a.dev or a.nowPct, true)
-            d.c3 = Signal(a, a.seasonal and "usual low time" or "below usual")
-            d.tip = ("Buy: %s.\n%s."):format(a.reason, a.evidence or "")
+            local tip = { ("Buy: %s."):format(a.reason) }
+            if a.evidence then tip[#tip + 1] = a.evidence:gsub("^%l", string.upper) .. "." end
+            -- When to come back and sell: the best slot within a week, after the dip has had time to recover.
+            local plan, hold = ns.BuySellPlan(a)
+            local gain = plan and price and ns.AfterCut(plan.price) - price
+            if gain and gain > 0 then
+                d.c3 = (SIGNAL[a.signal] or "") .. "sell " .. ns.CellLabel(plan.cell) .. "|r"
+                tip[#tip + 1] = ("Come back to sell: %s, %s. Expected about %s (%s vs today), %s each after the AH cut."):format(
+                    ns.CellLabel(plan.cell, true), ns.InText(plan.hours), ns.Money(plan.price), ns.Pct(plan.price / price - 1, false),
+                    ns.Money(gain))
+                if a.r.dips.recoverHours then
+                    tip[#tip + 1] = Gray(("Earlier dips took about %s to recover."):format(ns.InText(math.floor(a.r.dips.recoverHours + 0.5)):gsub("^in ", "")))
+                end
+            elseif plan then
+                d.c3 = Gray("to use, not resell")
+                tip[#tip + 1] = ("No time in the next week is expected to beat today's price after the 5%% AH cut: buy it to use, not to resell (best: %s, ~%s)."):format(
+                    ns.CellLabel(plan.cell, true), ns.Money(plan.price))
+            else
+                d.c3 = Signal(a, a.seasonal and "usual low time" or "below usual")
+                tip[#tip + 1] = Gray("No day/time pattern yet, so no sell time to suggest.")
+            end
+            d.tip = table.concat(tip, "\n")
         end)
     section("|cffff6060Cheap, but wait|r", now.wait, "Below usual, but the price is falling (or earlier dips like this kept going): "
         .. "it will likely be cheaper later. Not a buy yet.",
@@ -204,6 +225,53 @@ local function BuildNow()
             d.c3 = Signal(a, "falling")
             d.tip = ("Wait: %s, but %s."):format(a.reason, a.evidence or "")
         end)
+    -- What you bought (and still have): sell now, or when.
+    local held = {}
+    for _, h in ipairs(ns.Holdings()) do
+        local a = ns.Advice(h.itemID)
+        local e = { itemID = h.itemID, h = h, a = a }
+        if a then
+            e.plan = ns.SellPlan(a, 0)
+            e.gainNow = a.price and ns.AfterCut(a.price) - h.last.unit
+            e.gainPlan = e.plan and ns.AfterCut(e.plan.price) - h.last.unit
+            e.sellNow = e.gainNow and e.gainNow > 0 and (a.action == "sell" or (e.plan and (e.plan.hours == 0 or a.price >= e.plan.price * 0.98)))
+        end
+        held[#held + 1] = e
+    end
+    table.sort(held, function(x, y)
+        if (x.sellNow and 1 or 0) ~= (y.sellNow and 1 or 0) then return x.sellNow and true or false end
+        return (x.gainPlan or -math.huge) > (y.gainPlan or -math.huge)
+    end)
+    if #held > 0 then
+        section("|cff80c0ffBought: when to sell|r", held, "Items you bought on the AH in the last two weeks and still have. "
+            .. "Price = what you paid; % = what selling now would make after the 5% AH cut.",
+            function(d, e)
+                local last, a = e.h.last, e.a
+                d.c1 = ns.Money(last.unit)
+                d.c2 = e.gainNow and ns.Pct(e.gainNow / last.unit, false) or Gray("-")
+                local tip = { ("You bought %dx at %s each on %s (you have %d)."):format(last.qty, ns.Money(last.unit),
+                    date("%a %d %b %H:%M", last.time), e.h.have) }
+                if a and a.price then
+                    tip[#tip + 1] = ("Now %s: %s each after the AH cut."):format(ns.Money(a.price), ns.Money(e.gainNow))
+                end
+                if e.sellNow then
+                    d.c3 = "|cff40ff40sell now|r"
+                    tip[#tip + 1] = "This is about as good as it gets this week: sell now."
+                elseif e.plan and e.gainPlan and e.gainPlan > 0 then
+                    d.c3 = "sell " .. ns.CellLabel(e.plan.cell)
+                    tip[#tip + 1] = ("Best time: %s, %s, around %s: %s each after the AH cut."):format(ns.CellLabel(e.plan.cell, true),
+                        ns.InText(e.plan.hours), ns.Money(e.plan.price), ns.Money(e.gainPlan))
+                elseif e.plan then
+                    d.c3 = Gray("no gain this week")
+                    tip[#tip + 1] = ("No time this week is expected to beat what you paid after the AH cut (best %s, ~%s)."):format(
+                        ns.CellLabel(e.plan.cell, true), ns.Money(e.plan.price))
+                else
+                    d.c3 = Gray("no pattern yet")
+                end
+                if a and a.trend then tip[#tip + 1] = Gray(ns.TrendText(a.trend) .. ".") end
+                d.tip = table.concat(tip, "\n")
+            end)
+    end
     section("|cffffd040Sell now|r", now.sell, "Fresh prices clearly above usual, nobody selling, or the hour it usually sells highest.",
         function(d, e)
             local a = e.a
@@ -471,6 +539,11 @@ local function DrawChart(id, a)
     local function Include(v) if v then lo = math.min(lo, v); hi = math.max(hi, v) end end
     for _, pt in ipairs(pts) do Include(pt.price) end
     Include(typical)
+    local buys = {}
+    for _, b in ipairs(ns.PurchasesOf(id) or {}) do
+        local hour = b[1] / 3600
+        if hour >= x0 and hour <= x1 then buys[#buys + 1] = { hour = hour, unit = b[2] }; Include(b[2]) end
+    end
     if t then
         Include(ns.TrendPrice(t, math.max(x0, t.firstHour)))
         Include(ns.TrendPrice(t, x1))
@@ -513,6 +586,8 @@ local function DrawChart(id, a)
         pt.trend = t and ns.TrendPrice(t, pt.hour) or nil
         if i > 1 then Segment(pts[i - 1].x, pts[i - 1].y, pt.x, pt.y, 0.9, 0.9, 0.9, 1, 1.5) end
     end
+    for _, b in ipairs(buys) do Dot(X(b.hour), Y(b.unit), 0.25, 1, 0.25, 6) end
+    if #buys > 0 then legend[#legend + 1] = "|cff40ff40green|r your buys" end
     local last = pts[#pts]
     chart.nowDot:ClearAllPoints()
     chart.nowDot:SetPoint("CENTER", chart.plot, "BOTTOMLEFT", last.x, last.y)
@@ -742,6 +817,20 @@ local function DrawItem(id)
                 or (a.signal == "unproven" and "|cffffd040Not proven yet:|r ") or (a.action == "wait" and "|cffff6060Why wait:|r ") or ""
             lines[#lines + 1] = mark .. a.evidence .. "."
         end
+    end
+    if a.action == "buy" then
+        local plan = ns.BuySellPlan(a)
+        local price = a.price or a.expected
+        if plan and price and ns.AfterCut(plan.price) > price then
+            lines[#lines + 1] = ("|cff80c0ffCome back to sell:|r %s, %s, ~%s (%s each after the AH cut)."):format(
+                ns.CellLabel(plan.cell, true), ns.InText(plan.hours), ns.Money(plan.price), ns.Money(ns.AfterCut(plan.price) - price))
+        end
+    end
+    local bought = ns.PurchaseText(id)
+    if bought then
+        local last = ns.LastPurchase(id)
+        local extra = a.price and (" · selling now: %s each after the AH cut"):format(ns.Money(ns.AfterCut(a.price) - last.unit)) or ""
+        lines[#lines + 1] = "|cff80c0ff" .. bought .. "|r" .. extra .. "."
     end
     if a.trend then
         lines[#lines + 1] = ns.TrendText(a.trend) .. "."

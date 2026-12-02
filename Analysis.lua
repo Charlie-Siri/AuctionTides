@@ -210,7 +210,7 @@ local function Episodes(s, r)
             V[#V + 1] = math.log(s.p[i]) - OwnIndex(r, s.h[i])
         end
     end
-    local dips = { n = 0, up = 0, down = 0, moves = {} }
+    local dips = { n = 0, up = 0, down = 0, moves = {}, hours = {} }
     local spikes = { n = 0, back = 0, higher = 0, moves = {} }
     local lastDip, lastSpike = -math.huge, -math.huge
     local lo, sum = 1, 0
@@ -224,10 +224,11 @@ local function Episodes(s, r)
             local isDip = dev <= dipAt and H[i] - lastDip >= 24
             local isSpike = dev >= spikeAt and H[i] - lastSpike >= 24
             if isDip or isSpike then
-                local after = {}
+                local after, recovered = {}, nil
                 for j = i + 1, #H do
                     if H[j] > H[i] + AFTER_MAX then break end
                     if H[j] > H[i] + AFTER_MIN then after[#after + 1] = P[j] end
+                    if isDip and not recovered and P[j] >= P[i] * REBOUND_UP then recovered = H[j] - H[i] end
                 end
                 if #after > 0 then
                     local move = Median(after) / P[i]
@@ -236,6 +237,7 @@ local function Episodes(s, r)
                         dips.n = dips.n + 1
                         dips.moves[#dips.moves + 1] = move - 1
                         if move >= REBOUND_UP then dips.up = dips.up + 1 elseif move <= REBOUND_DOWN then dips.down = dips.down + 1 end
+                        if recovered then dips.hours[#dips.hours + 1] = recovered end
                     else
                         lastSpike = H[i]
                         spikes.n = spikes.n + 1
@@ -247,6 +249,7 @@ local function Episodes(s, r)
         end
     end
     dips.median, spikes.median = Median(dips.moves), Median(spikes.moves)
+    dips.recoverHours = Median(dips.hours)   -- how long earlier dips took to get 5% above the dip price
     return dips, spikes
 end
 
@@ -450,6 +453,54 @@ function ns.Advice(itemID)
     adviceCache[itemID] = a
     return a
 end
+
+---------------------------------------------------------------------------
+-- When to come back and sell
+---------------------------------------------------------------------------
+local PLAN_DAYS = 7
+local MIN_HOLD = 12          -- a dip needs time to recover: no sale planned in the first 12 hours after a buy
+
+-- The best upcoming 4-hour slot to sell in, within a week: expected price = trend line at that hour (or the
+-- 2-week typical) x that slot's usual offset. A later slot must beat an earlier one by 1% to win, so the plan
+-- doesn't wait days for a crumb. fromHours: earliest start (0 = this slot counts).
+-- Returns { hour, cell, price, hours } or nil when the item has no day/time pattern yet.
+function ns.SellPlan(a, fromHours)
+    local now = ns.HourNow()
+    local best, prev
+    for h = now + (fromHours or 0), now + PLAN_DAYS * 24 do
+        local c = ns.CellOf(h)
+        if c ~= prev then
+            prev = c
+            local base = a.trend and ns.TrendPrice(a.trend, h) or a.r.typical
+            local e = a.est[c]
+            if base and e then
+                local price = base * math.exp(e)
+                if not best or price > best.price * 1.01 then
+                    -- start of that slot (the first hour of its 4-hour block)
+                    local start = h - (tonumber(date("%H", h * 3600)) % BLOCK_HOURS)
+                    best = { hour = math.max(start, now), cell = c, price = price, hours = math.max(start, now) - now }
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- For a buy: when to come back. Waits for the dip to recover (earlier dips' median time, at least 12 h).
+function ns.BuySellPlan(a)
+    local hold = math.max(MIN_HOLD, a.r.dips.recoverHours or 0)
+    return ns.SellPlan(a, hold), hold
+end
+
+-- "now", "in 5h", "in 3d" (rounded) for an hour offset.
+function ns.InText(hours)
+    if hours <= 0 then return "now" end
+    if hours < 24 then return ("in %dh"):format(hours) end
+    return ("in %dd"):format(math.floor(hours / 24 + 0.5))
+end
+
+-- Net per unit after the AH cut, selling at price.
+function ns.AfterCut(price) return price * (1 - AH_CUT) end
 
 ---------------------------------------------------------------------------
 -- Verdicts: will it go up again after you buy? (and for sales: will it fall back?)
