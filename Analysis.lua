@@ -720,10 +720,10 @@ function ns.PrintBest()
         ns.Print(title)
         for i = 1, math.min(limit, #entries) do print("  " .. fmt(entries[i])) end
     end
+    ns.PrintSell(true)
     list("|cff40ff40Buy now:|r", now.buy, 6, function(e)
         return ("%s %s - %s; %s"):format(ns.ItemLink(e.itemID), e.a.price and ns.Money(e.a.price) or "", e.a.reason, e.a.evidence or "")
     end)
-    ns.PrintSell(true)
     list("|cffffd040Selling high:|r", now.sell, 6, function(e)
         return ("%s %s - %s%s"):format(ns.ItemLink(e.itemID), e.a.price and ns.Money(e.a.price) or "", e.a.reason,
             e.a.evidence and ("; " .. e.a.evidence) or "")

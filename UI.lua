@@ -186,6 +186,36 @@ local function BuildNow()
         if a.short then return (SIGNAL[a.signal] or "") .. a.short .. "|r" end
         return fallback
     end
+    -- What you have (bags and bank): sell now, or when.
+    local yours = ns.SellList()
+    local function fillYours(d, e)
+        local a = e.a
+        d.name = ns.ItemLink(e.itemID) .. Gray(" x" .. e.have)
+        d.c1 = a.unlisted and not a.price and Gray("none listed") or ns.Money(e.price)
+        d.c2 = (a.dev or a.nowPct) and ns.Pct(a.dev or a.nowPct, false) or ""
+        d.c3 = (e.color or "") .. e.why .. (e.color and "|r" or "")
+        local tip = { ("You have %s."):format(ns.HaveText(e)) }
+        for _, line in ipairs(e.tip) do tip[#tip + 1] = line end
+        tip[#tip + 1] = ("Selling all %d now: about %s after the 5%% AH cut."):format(e.have, ns.Money(e.total))
+        if e.last then
+            tip[#tip + 1] = ("You bought %dx at %s each on %s."):format(e.last.qty, ns.Money(e.last.unit), date("%a %d %b", e.last.time))
+        end
+        if a.trend then tip[#tip + 1] = Gray(ns.TrendText(a.trend) .. ".") end
+        d.tip = table.concat(tip, "\n")
+    end
+    local bankNote = ns.BankSeen() and (" Bank as of your last visit, %s."):format(date("%a %d %b %H:%M", ns.BankSeen()))
+        or " Open your bank once so what's in it counts too."
+    section("|cff40ff40Time to sell: yours|r", yours.now, "Tradable items in your bags and bank that are worth selling now: above "
+        .. "usual, nobody else selling, the market falling, or no better time this week. Price = now, each; Gray x20 = how many "
+        .. "you have. Items you bought on the AH are only listed when selling beats what you paid." .. bankNote, fillYours)
+    local hidden = {}
+    if yours.noData > 0 then hidden[#hidden + 1] = ("%d without a recent price (a full scan records them)"):format(yours.noData) end
+    if yours.vendor > 0 then hidden[#hidden + 1] = ("%d the vendor pays more for"):format(yours.vendor) end
+    if #hidden > 0 then rowData[#rowData + 1] = { name = Gray("  Not listed: " .. table.concat(hidden, ", ")) } end
+    if #yours.later > 0 then
+        section("|cff80c0ffYours: sell later|r", yours.later, "Items you have that should sell for at least 3% more later this "
+            .. "week (after the AH cut): come back then.", fillYours)
+    end
     section("|cff40ff40Buy now|r", now.buy, "Fresh prices clearly below where the item's trend says they should be (or its usual cheapest hour). "
         .. "Green \"rebounds\": earlier dips like this went up again, or the trend is rising. Yellow \"unproven\": no record yet.",
         function(d, e)
@@ -225,36 +255,6 @@ local function BuildNow()
             d.c3 = Signal(a, "falling")
             d.tip = ("Wait: %s, but %s."):format(a.reason, a.evidence or "")
         end)
-    -- What you have (bags and bank): sell now, or when.
-    local yours = ns.SellList()
-    local function fillYours(d, e)
-        local a = e.a
-        d.name = ns.ItemLink(e.itemID) .. Gray(" x" .. e.have)
-        d.c1 = a.unlisted and not a.price and Gray("none listed") or ns.Money(e.price)
-        d.c2 = (a.dev or a.nowPct) and ns.Pct(a.dev or a.nowPct, false) or ""
-        d.c3 = (e.color or "") .. e.why .. (e.color and "|r" or "")
-        local tip = { ("You have %s."):format(ns.HaveText(e)) }
-        for _, line in ipairs(e.tip) do tip[#tip + 1] = line end
-        tip[#tip + 1] = ("Selling all %d now: about %s after the 5%% AH cut."):format(e.have, ns.Money(e.total))
-        if e.last then
-            tip[#tip + 1] = ("You bought %dx at %s each on %s."):format(e.last.qty, ns.Money(e.last.unit), date("%a %d %b", e.last.time))
-        end
-        if a.trend then tip[#tip + 1] = Gray(ns.TrendText(a.trend) .. ".") end
-        d.tip = table.concat(tip, "\n")
-    end
-    local bankNote = ns.BankSeen() and (" Bank as of your last visit, %s."):format(date("%a %d %b %H:%M", ns.BankSeen()))
-        or " Open your bank once so what's in it counts too."
-    section("|cff40ff40Time to sell: yours|r", yours.now, "Tradable items in your bags and bank that are worth selling now: above "
-        .. "usual, nobody else selling, the market falling, or no better time this week. Price = now, each; Gray x20 = how many "
-        .. "you have. Items you bought on the AH are only listed when selling beats what you paid." .. bankNote, fillYours)
-    local hidden = {}
-    if yours.noData > 0 then hidden[#hidden + 1] = ("%d without a recent price (a full scan records them)"):format(yours.noData) end
-    if yours.vendor > 0 then hidden[#hidden + 1] = ("%d the vendor pays more for"):format(yours.vendor) end
-    if #hidden > 0 then rowData[#rowData + 1] = { name = Gray("  Not listed: " .. table.concat(hidden, ", ")) } end
-    if #yours.later > 0 then
-        section("|cff80c0ffYours: sell later|r", yours.later, "Items you have that should sell for at least 3% more later this "
-            .. "week (after the AH cut): come back then.", fillYours)
-    end
     section("|cffffd040Selling high|r", now.sell, "Tracked items with fresh prices clearly above usual, nobody selling, or the hour "
         .. "it usually sells highest, whether you have any or not (craft them, or farm them).",
         function(d, e)
