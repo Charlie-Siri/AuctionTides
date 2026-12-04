@@ -14,7 +14,7 @@ local LATER_GAIN = 0.03        -- a later slot must pay 3% more than now to say 
 
 local bags = nil               -- [itemID] = unbound count in the bags (nil = not read yet)
 local bankOpen = false
-local version = 0              -- bumps when bags or bank change
+local version = 0              -- bumps when bags or bank change, or a buy or craft is recorded
 
 local function Container(bag, into)
     local slots = C_Container.GetContainerNumSlots(bag) or 0
@@ -65,6 +65,12 @@ end
 function ns.IsOwned(itemID) return ns.Owned()[itemID] ~= nil end
 function ns.BankSeen() return ns.char.bank and ns.char.bank.at end
 
+-- Sell now, or when? Two rules:
+--   * Items you bought on the AH or crafted: compared with what you paid (ns.CostBasis: your newest buys and crafts
+--     covering the stack you have). Selling now for more than that, after the 5% AH cut = time to sell. Otherwise,
+--     a time this week expected to beat it = sell later; else "under what you paid" (one gray line).
+--   * Everything else (looted, gathered, from the mail): nothing paid to compare with, so the market's timing:
+--     above usual, nobody selling, the market falling, or the best time this week.
 local function VendorPrice(itemID)
     local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
     return select(11, getInfo(itemID)) or 0
@@ -74,15 +80,82 @@ end
 -- Sell now, or when?
 ---------------------------------------------------------------------------
 local cache, cacheKey = nil, nil
+local function Gray(text) return "|cff9d9d9d" .. text .. "|r" end
 
--- Returns { now = {...}, later = {...}, noData = n, vendor = n }. Each entry:
+-- Bought or crafted: compare with what you paid.
+local function PaidRule(e, basis, out)
+    local a, net, have, price = e.a, e.net, e.have, e.price
+    e.basis = basis
+    e.profit = net - basis.unit
+    e.profitPct = e.profit / math.max(basis.unit, 1)
+    e.tip[#e.tip + 1] = ("You paid %s each (%s)."):format(ns.Money(basis.unit), ns.CostBasisText(basis))
+    local plan = ns.SellPlan(a, 0)
+    if e.profit > 0 then
+        e.why, e.color = ("+%d%% on what you paid"):format(math.floor(e.profitPct * 100 + 0.5)), "|cff40ff40"
+        e.tip[#e.tip + 1] = ("Sell now: %s each after the AH cut, %s more than you paid: %s profit for your %d."):format(
+            ns.Money(net), ns.Money(e.profit), ns.Money(e.profit * have), have)
+        if plan and plan.hours > 0 and ns.AfterCut(plan.price) >= net * (1 + LATER_GAIN) then
+            e.tip[#e.tip + 1] = Gray(("%s usually pays more (around %s), if you can wait."):format(ns.CellLabel(plan.cell, true),
+                ns.Money(plan.price)))
+        end
+        out.now[#out.now + 1] = e
+        return
+    end
+    e.tip[#e.tip + 1] = ("Selling now: %s each after the AH cut, %s under what you paid."):format(ns.Money(net),
+        ns.Money(-e.profit))
+    if plan and ns.AfterCut(plan.price) > basis.unit then
+        e.plan = plan
+        e.why = "sell " .. ns.CellLabel(plan.cell)
+        e.tip[#e.tip + 1] = ("Best time: %s, %s, around %s each: %s each over what you paid, after the AH cut."):format(
+            ns.CellLabel(plan.cell, true), ns.InText(plan.hours), ns.Money(plan.price), ns.Money(ns.AfterCut(plan.price) - basis.unit))
+        out.later[#out.later + 1] = e
+    else
+        out.under[#out.under + 1] = e
+    end
+end
+
+-- Looted or gathered (nothing paid): the market's own timing.
+local function MarketRule(e, out)
+    local a, net, have, price = e.a, e.net, e.have, e.price
+    local plan = ns.SellPlan(a, 0)
+    local t = a.trend
+    if a.action == "sell" and a.signal ~= "rising" then
+        e.why, e.color = a.short or (a.unlisted and "no competition") or "above usual", "|cff40ff40"
+        e.tip[#e.tip + 1] = ("Sell now: %s."):format(a.reason)
+        if a.evidence then e.tip[#e.tip + 1] = a.evidence:gsub("^%l", string.upper) .. "." end
+    elseif a.action == "sell" then
+        e.why, e.color = a.short, "|cffffd040"
+        e.tip[#e.tip + 1] = ("Sell now: %s. %s."):format(a.reason, a.evidence:gsub("^%l", string.upper))
+    elseif t and t.state == "falling" and (a.dev or 0) > -0.05 then
+        e.why, e.color = ("falling %d%%/wk"):format(math.floor(-t.perWeek * 100 + 0.5)), "|cffff9040"
+        e.tip[#e.tip + 1] = ("Sell soon: the market is falling %d%% a week, so later will likely pay less."):format(
+            math.floor(-t.perWeek * 100 + 0.5))
+    elseif plan and (plan.hours == 0 or price >= plan.price * 0.98) then
+        e.why, e.color = "best this week", "|cff40ff40"
+        e.tip[#e.tip + 1] = "No time in the next week is expected to pay more than now."
+    end
+    if e.why then
+        e.tip[#e.tip + 1] = Gray("You didn't buy or craft these (looted, gathered...), so this follows the market.")
+        out.now[#out.now + 1] = e
+    elseif plan and ns.AfterCut(plan.price) >= net * (1 + LATER_GAIN) then
+        e.plan = plan
+        e.why = "sell " .. ns.CellLabel(plan.cell)
+        e.tip[#e.tip + 1] = ("Best time: %s, %s, around %s each (%s vs now): %s more for your %d after the AH cut."):format(
+            ns.CellLabel(plan.cell, true), ns.InText(plan.hours), ns.Money(plan.price),
+            ns.Pct(plan.price / price - 1, false), ns.Money((ns.AfterCut(plan.price) - net) * have), have)
+        out.later[#out.later + 1] = e
+    end
+end
+
+
+-- Returns { now = {...}, later = {...}, under = {...}, noData = n, vendor = n }. Each entry:
 --   { itemID, a, have, bags, bank, price (each, now), net (each after the AH cut), total, why, color, tip lines,
---     plan (for later), last (your purchase, if recent) }
+--     plan (for later), basis (what you paid, if you bought or crafted it), profit (each, vs basis) }
 function ns.SellList()
     local own = ns.Owned()
     local key = ("%d:%d:%d:%d"):format(version, ns.dataVersion or 0, ns.settingsVersion or 0, ns.HourNow())
     if cache and cacheKey == key then return cache end
-    local out = { now = {}, later = {}, noData = 0, vendor = 0 }
+    local out = { now = {}, later = {}, under = {}, noData = 0, vendor = 0 }
     for id, where in pairs(own) do
         if not ns.db.ignore[id] then
             local a = ns.Advice(id)
@@ -93,51 +166,19 @@ function ns.SellList()
                 local price = a.price or (a.unlisted and math.max(a.r.typical, a.expected or 0)) or nil
                 local net = price and ns.AfterCut(price)
                 local vendor = VendorPrice(id)
-                local last = ns.LastPurchase and ns.LastPurchase(id, true)
-                if last and last.time < time() - 14 * 86400 then last = nil end
                 local e = { itemID = id, a = a, have = have, bags = where.bags, bank = where.bank, price = price, net = net,
-                    last = last, tip = {} }
+                    tip = {} }
                 if net and vendor >= net then
                     out.vendor = out.vendor + 1      -- the vendor pays more than the AH: not an AH sale
                 elseif not price then
                     out.noData = out.noData + 1      -- history, but no price from the last few hours: scan first
                 elseif net * have >= MIN_VALUE then
                     e.total = net * have
-                    local plan = ns.SellPlan(a, 0)
-                    local t = a.trend
-                    local profit = not last or net > last.unit
-                    -- Now: above usual / nobody selling / usually its best hour; the market falling (later only pays
-                    -- less); or this is the best slot of the week.
-                    if a.action == "sell" and a.signal ~= "rising" then
-                        e.why, e.color = a.short or (a.unlisted and "no competition") or "above usual", "|cff40ff40"
-                        e.tip[#e.tip + 1] = ("Sell now: %s."):format(a.reason)
-                        if a.evidence then e.tip[#e.tip + 1] = a.evidence:gsub("^%l", string.upper) .. "." end
-                    elseif a.action == "sell" then
-                        e.why, e.color = a.short, "|cffffd040"
-                        e.tip[#e.tip + 1] = ("Sell now: %s. %s."):format(a.reason, a.evidence:gsub("^%l", string.upper))
-                    elseif t and t.state == "falling" and (a.dev or 0) > -0.05 then
-                        e.why, e.color = ("falling %d%%/wk"):format(math.floor(-t.perWeek * 100 + 0.5)), "|cffff9040"
-                        e.tip[#e.tip + 1] = ("Sell soon: the market is falling %d%% a week, so later will likely pay less."):format(
-                            math.floor(-t.perWeek * 100 + 0.5))
-                    elseif plan and (plan.hours == 0 or price >= plan.price * 0.98) then
-                        e.why, e.color = "best this week", "|cff40ff40"
-                        e.tip[#e.tip + 1] = "No time in the next week is expected to pay more than now."
-                    end
-                    if e.why and not profit then
-                        -- Selling now would lose money on what you paid: wait for a slot that doesn't, if any.
-                        e.tip[#e.tip + 1] = ("But you paid %s each: selling now loses %s each."):format(ns.Money(last.unit),
-                            ns.Money(last.unit - net))
-                        e.why = nil
-                    end
-                    if e.why then
-                        out.now[#out.now + 1] = e
-                    elseif plan and ns.AfterCut(plan.price) >= net * (1 + LATER_GAIN) and (profit or ns.AfterCut(plan.price) > last.unit) then
-                        e.plan = plan
-                        e.why = "sell " .. ns.CellLabel(plan.cell)
-                        e.tip[#e.tip + 1] = ("Best time: %s, %s, around %s each (%s vs now): %s more for your %d after the AH cut."):format(
-                            ns.CellLabel(plan.cell, true), ns.InText(plan.hours), ns.Money(plan.price),
-                            ns.Pct(plan.price / price - 1, false), ns.Money((ns.AfterCut(plan.price) - net) * have), have)
-                        out.later[#out.later + 1] = e
+                    local basis = ns.CostBasis(id, have)
+                    if basis then
+                        PaidRule(e, basis, out)
+                    else
+                        MarketRule(e, out)
                     end
                 end
             end
@@ -164,8 +205,8 @@ function ns.PrintSell(quiet)
         ns.Print("|cff40ff40Time to sell (yours):|r")
         for i = 1, math.min(8, #list.now) do
             local e = list.now[i]
-            print(("  %s x%d at %s - %s, about %s after the AH cut"):format(ns.ItemLink(e.itemID), e.have, ns.Money(e.price), e.why,
-                ns.Money(e.total)))
+            print(("  %s x%d at %s - %s, about %s after the AH cut%s"):format(ns.ItemLink(e.itemID), e.have, ns.Money(e.price), e.why,
+                ns.Money(e.total), e.basis and (" (%s profit)"):format(ns.Money(e.profit * e.have)) or ""))
         end
     end
     if #list.later > 0 and not quiet then
@@ -194,6 +235,7 @@ local function Changed()
 end
 
 ns.Listen("LOGIN", function() ReadBags() end)
+ns.Listen("PURCHASES", function() version = version + 1 end)   -- what you paid changed
 ns.On("BAG_UPDATE_DELAYED", function()
     ns.Debounce("bags", 0.5, function()
         ReadBags()

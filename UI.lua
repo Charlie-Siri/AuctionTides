@@ -192,29 +192,36 @@ local function BuildNow()
         local a = e.a
         d.name = ns.ItemLink(e.itemID) .. Gray(" x" .. e.have)
         d.c1 = a.unlisted and not a.price and Gray("none listed") or ns.Money(e.price)
-        d.c2 = (a.dev or a.nowPct) and ns.Pct(a.dev or a.nowPct, false) or ""
+        -- Bought or crafted: % vs what you paid (after the AH cut). Otherwise: % vs usual.
+        if e.basis then d.c2 = ns.Pct(e.profitPct, false)
+        else d.c2 = (a.dev or a.nowPct) and ns.Pct(a.dev or a.nowPct, false) or "" end
         d.c3 = (e.color or "") .. e.why .. (e.color and "|r" or "")
         local tip = { ("You have %s."):format(ns.HaveText(e)) }
         for _, line in ipairs(e.tip) do tip[#tip + 1] = line end
         tip[#tip + 1] = ("Selling all %d now: about %s after the 5%% AH cut."):format(e.have, ns.Money(e.total))
-        if e.last then
-            tip[#tip + 1] = ("You bought %dx at %s each on %s."):format(e.last.qty, ns.Money(e.last.unit), date("%a %d %b", e.last.time))
-        end
         if a.trend then tip[#tip + 1] = Gray(ns.TrendText(a.trend) .. ".") end
         d.tip = table.concat(tip, "\n")
     end
     local bankNote = ns.BankSeen() and (" Bank as of your last visit, %s."):format(date("%a %d %b %H:%M", ns.BankSeen()))
         or " Open your bank once so what's in it counts too."
-    section("|cff40ff40Time to sell: yours|r", yours.now, "Tradable items in your bags and bank that are worth selling now: above "
-        .. "usual, nobody else selling, the market falling, or no better time this week. Price = now, each; Gray x20 = how many "
-        .. "you have. Items you bought on the AH are only listed when selling beats what you paid." .. bankNote, fillYours)
+    section("|cff40ff40Time to sell: yours|r", yours.now, "Tradable items in your bags and bank worth selling now. Items you bought "
+        .. "on the AH or crafted: when selling now beats what you paid, after the 5% AH cut (the % column is the profit). "
+        .. "Looted or gathered items (nothing paid): above usual, nobody else selling, the market falling, or no better time "
+        .. "this week. Price = now, each; Gray x20 = how many you have." .. bankNote, fillYours)
     local hidden = {}
     if yours.noData > 0 then hidden[#hidden + 1] = ("%d without a recent price (a full scan records them)"):format(yours.noData) end
     if yours.vendor > 0 then hidden[#hidden + 1] = ("%d the vendor pays more for"):format(yours.vendor) end
+    if #yours.under > 0 then
+        local names = {}
+        for i = 1, math.min(3, #yours.under) do names[i] = ns.ItemName(yours.under[i].itemID) or ("item " .. yours.under[i].itemID) end
+        hidden[#hidden + 1] = ("%d under what you paid (%s%s)"):format(#yours.under, table.concat(names, ", "),
+            #yours.under > 3 and ", ..." or "")
+    end
     if #hidden > 0 then rowData[#rowData + 1] = { name = Gray("  Not listed: " .. table.concat(hidden, ", ")) } end
     if #yours.later > 0 then
-        section("|cff80c0ffYours: sell later|r", yours.later, "Items you have that should sell for at least 3% more later this "
-            .. "week (after the AH cut): come back then.", fillYours)
+        section("|cff80c0ffYours: sell later|r", yours.later, "Items you bought or crafted that sell for less than you paid right now, "
+            .. "but should beat it later this week; and looted or gathered items that should sell for at least 3% more later "
+            .. "this week (after the AH cut). Come back then.", fillYours)
     end
     section("|cff40ff40Buy now|r", now.buy, "Fresh prices clearly below where the item's trend says they should be (or its usual cheapest hour). "
         .. "Green \"rebounds\": earlier dips like this went up again, or the trend is rising. Yellow \"unproven\": no record yet.",
@@ -810,10 +817,9 @@ local function DrawItem(id)
                 ns.CellLabel(plan.cell, true), ns.InText(plan.hours), ns.Money(plan.price), ns.Money(ns.AfterCut(plan.price) - price))
         end
     end
-    local bought = ns.PurchaseText(id)
+    local bought, paid = ns.PurchaseText(id)
     if bought then
-        local last = ns.LastPurchase(id)
-        local extra = a.price and (" · selling now: %s each after the AH cut"):format(ns.Money(ns.AfterCut(a.price) - last.unit)) or ""
+        local extra = a.price and (" · selling now: %s each after the AH cut"):format(ns.Money(ns.AfterCut(a.price) - paid)) or ""
         lines[#lines + 1] = "|cff80c0ff" .. bought .. "|r" .. extra .. "."
     end
     if a.trend then

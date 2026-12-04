@@ -133,12 +133,19 @@ ns.On("AUCTION_HOUSE_PURCHASE_COMPLETED", function(_, auctionID)
     if b then Record(b.itemID, b.total / math.max(b.qty, 1), b.qty, "buyout") end
 end)
 
--- "You last bought" line for tooltips and the detail panel.
+-- "You last bought" / "You last crafted" line for tooltips and the detail panel, and that unit price.
 function ns.PurchaseText(itemID)
     local last = ns.LastPurchase(itemID)
+    -- A newer craft (Crafts.lua) says what you paid more recently.
+    local crafts = ns.CraftsOf and ns.CraftsOf(itemID)
+    local c = crafts and crafts[#crafts]
+    if c and (not last or c[1] > last.time) then
+        local who = c[4] ~= Me() and (" by " .. c[4]) or ""
+        return ("You last crafted %sx at %s each (reagents), %s%s"):format(tostring(c[3]), ns.Money(c[2]), date("%a %d %b", c[1]), who), c[2]
+    end
     if not last then return nil end
     local who = last.char ~= Me() and (" by " .. last.char) or ""
-    return ("You last bought %dx at %s each, %s%s"):format(last.qty, ns.Money(last.unit), date("%a %d %b", last.time), who)
+    return ("You last bought %dx at %s each, %s%s"):format(last.qty, ns.Money(last.unit), date("%a %d %b", last.time), who), last.unit
 end
 
 ns.Listen("PURCHASES", function() if ns.Refresh then ns.Refresh() end end)

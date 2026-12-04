@@ -587,6 +587,7 @@ local function ReagentPrice(itemID)
     if vendor then return vendor, vendor, "vendor" end
     return nil
 end
+ns.ReagentPrice = ReagentPrice
 
 -- Best (cheapest now) of this character's recipes for an item, with costs and margins.
 function ns.CraftMargin(itemID)

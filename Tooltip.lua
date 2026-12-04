@@ -15,12 +15,11 @@ local function AddLines(tooltip, itemID)
     if a.action then head = head .. ("  |cffffffff%s|r"):format(a.action:upper()) end
     if a.short then head = head .. ("  (%s)"):format(a.short) end
     tooltip:AddLine("|cff4fc3f7Auction Tides|r " .. head, 1, 1, 1)
-    local bought = ns.PurchaseText(itemID)
+    local bought, paid = ns.PurchaseText(itemID)
     if bought then
-        local last = ns.LastPurchase(itemID)
         tooltip:AddLine("  " .. bought, 0.5, 0.75, 1)
         if a.price then
-            tooltip:AddLine(("  Selling now: %s each after the AH cut"):format(ns.Money(ns.AfterCut(a.price) - last.unit)), 0.5, 0.75, 1)
+            tooltip:AddLine(("  Selling now: %s each after the AH cut"):format(ns.Money(ns.AfterCut(a.price) - paid)), 0.5, 0.75, 1)
         end
     end
     if a.buyCell then
