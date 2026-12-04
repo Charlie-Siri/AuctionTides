@@ -12,8 +12,9 @@ local DB_DEFAULTS = {
     ignore = {},        -- [itemID] = true: never recorded or shown
     fullRequested = 0,  -- time() of the last full AH scan seen (ours or another addon's): 15 min server throttle
     settings = {
-        autoScan = true,       -- quick scan of tracked items when the AH opens (if no sample this hour)
-        autoFull = true,       -- full scan when the AH opens if it's off cooldown and no other addon started one
+        scanOnOpen = "ask",    -- when the AH opens: "ask" (prompt: full / quick / not now), "auto" (scan right away), "off"
+        autoScan = true,       -- auto mode: quick scan of tracked items if the newest scan is over 45 minutes old
+        autoFull = true,       -- auto mode: full scan if it's off cooldown and no other addon started one
         retentionDays = 120,   -- samples older than this are dropped
         buyThreshold = 0.07,   -- "buy now" when the price is at least this far below typical
         sellThreshold = 0.07,  -- "sell now" when at least this far above typical
@@ -238,6 +239,9 @@ ns.On("ADDON_LOADED", function(_, loaded)
     ns.InitLog()
     AuctionTidesDB = AuctionTidesDB or {}
     AuctionTidesCharDB = AuctionTidesCharDB or {}
+    -- 0.5.0: scans on opening the AH ask first. Someone who had turned both auto scans off keeps them off.
+    local old = AuctionTidesDB.settings
+    if old and old.scanOnOpen == nil and old.autoScan == false and old.autoFull == false then old.scanOnOpen = "off" end
     ApplyDefaults(AuctionTidesDB, DB_DEFAULTS)
     ApplyDefaults(AuctionTidesCharDB, CHAR_DEFAULTS)
     ns.db = AuctionTidesDB
@@ -248,8 +252,8 @@ ns.On("ADDON_LOADED", function(_, loaded)
     log.info("AuctionTides %s | client %s build %s interface %s | character %s",
         AddonVersion(), tostring(version), tostring(build), tostring(interface), tostring(UnitName("player")))
     local s = ns.db.settings
-    log.info("Settings: autoScan=%s autoFull=%s retention=%sd buy=%.2f sell=%.2f unlearned=%s tooltip=%s tab=%s allChars=%s",
-        tostring(s.autoScan), tostring(s.autoFull), tostring(s.retentionDays), s.buyThreshold, s.sellThreshold,
+    log.info("Settings: scanOnOpen=%s autoScan=%s autoFull=%s retention=%sd buy=%.2f sell=%.2f unlearned=%s tooltip=%s tab=%s allChars=%s",
+        tostring(s.scanOnOpen), tostring(s.autoScan), tostring(s.autoFull), tostring(s.retentionDays), s.buyThreshold, s.sellThreshold,
         tostring(s.includeUnlearned), tostring(s.tooltip), tostring(s.tab), tostring(s.allChars))
 end)
 
@@ -360,10 +364,18 @@ SlashCmdList.AUCTIONTIDES = function(input)
             ignore = "is now ignored", unignore = "is no longer ignored" })[cmd])
         ns.InvalidateWatch()
         ns.Fire("DATA")
+    elseif cmd == "onopen" then
+        local mode = rest:lower()
+        if mode == "ask" or mode == "auto" or mode == "off" then
+            ns.db.settings.scanOnOpen = mode
+            log.info("scanOnOpen set to %s", mode)
+        end
+        ns.Print("When the AH opens: %s. Change: /tides onopen ask|auto|off.", ({
+            ask = "ask whether to scan", auto = "scan right away", off = "don't scan" })[ns.db.settings.scanOnOpen] or "?")
     elseif cmd == "autoscan" then
-        Toggle("autoScan", "Quick scan when the AH opens", rest:lower())
+        Toggle("autoScan", "Auto mode: quick scan when the AH opens", rest:lower())
     elseif cmd == "autofull" then
-        Toggle("autoFull", "Full scan when the AH opens (if off cooldown)", rest:lower())
+        Toggle("autoFull", "Auto mode: full scan when the AH opens (if off cooldown)", rest:lower())
     elseif cmd == "unlearned" then
         Toggle("includeUnlearned", "Track crafts of unlearned recipes", rest:lower())
         ns.InvalidateWatch()
@@ -428,7 +440,8 @@ SlashCmdList.AUCTIONTIDES = function(input)
         print("  /tides scan - quick scan of tracked items (AH open, no cooldown)")
         print("  /tides full - full AH scan (AH open, once per 15 min)")
         print("  /tides watch|unwatch <link> - track any item by hand; /tides ignore|unignore <link>")
-        print("  /tides autoscan | autofull [on|off] - scans when the AH opens")
+        print("  /tides onopen ask|auto|off - when the AH opens: ask whether to scan (default), scan right away, or not")
+        print("  /tides autoscan | autofull [on|off] - which scans auto mode runs")
         print("  /tides unlearned [on|off] - also track crafts of recipes you haven't learned")
         print("  /tides threshold <buy%> [sell%] - how far from typical counts as a deal (default 7)")
         print("  /tides retention <days> - how much history to keep (default 120)")

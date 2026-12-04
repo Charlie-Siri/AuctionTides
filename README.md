@@ -11,10 +11,12 @@ It covers two kinds of items:
 
 - `./install.sh` links this folder into WoW Forever's AddOns folder (once).
 - Open each profession window once so it knows your recipes.
-- Open the Auction House. The window opens on the **Now** tab and a scan runs:
-  - a **full scan** if the 15-minute server cooldown allows it. If another addon (VendorPrinter) started one, that one is read instead.
-  - otherwise a **quick scan** of just your tracked items (a few seconds, no cooldown), if the newest scan is over 45 minutes old.
-  - anything you search for in the AH yourself is recorded too.
+- Open the Auction House. The window opens on the **Now** tab, and nothing scans until you say so: a small **Scan the Auction House?** window asks first (`/tides onopen auto` scans right away instead, as before; `off` never asks). It offers:
+  - **Full scan (every addon):** if the 15-minute server cooldown allows it. One request, read by Auction Tides, VendorPrinter and WaylaidWise alike. If another addon started a full scan, that one is read too.
+  - **AuctionTides: Quick scan:** just your tracked items (a few seconds, no cooldown), if the newest scan is over 45 minutes old.
+  - **Not now:** use the AH right away.
+  - With VendorPrinter or WaylaidWise installed, their own quick scans show in the same window, so there's only ever one question. Nothing to offer (fresh prices, full scan on cooldown) means no window. Closing the AH closes it.
+  - Anything you search for in the AH yourself is recorded too.
 - Visit at different times of day and on different days. Patterns firm up after about two weeks.
 
 ### The window
@@ -62,7 +64,9 @@ The **pattern** is the heatmap: 7 days × six 4-hour blocks (your local time). G
 | `/tides full` | Full AH scan (AH open, once per 15 min, shared with other addons) |
 | `/tides watch <link>` / `unwatch` | Track any item by hand |
 | `/tides ignore <link>` / `unignore` | Never record or show an item |
-| `/tides autoscan`, `autofull`, `autoopen` `[on\|off]` | Quick scan / full scan / window when the AH opens (all on) |
+| `/tides onopen ask\|auto\|off` | When the AH opens: ask whether to scan (default), scan right away, or nothing |
+| `/tides autoscan`, `autofull` `[on\|off]` | Which scans `auto` runs: quick scan / full scan (both on) |
+| `/tides autoopen [on\|off]` | Open the window with the AH (on) |
 | `/tides unlearned [on\|off]` | Also track crafts of recipes you haven't learned |
 | `/tides threshold <buy%> [sell%]` | How far from the expected price counts as "buy/sell now", and how big earlier dips/spikes must be to count (default 7) |
 | `/tides retention <days>` | History length (default 120, minimum 14) |

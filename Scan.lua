@@ -1,5 +1,5 @@
 -- Scan: gets prices into History three ways.
---   1. Full AH scans (ReplicateItems), ours or another addon's (VendorPrinter starts one when the AH opens).
+--   1. Full AH scans (ReplicateItems), ours or another addon's (e.g. the shared "Scan the AH?" prompt, AHScanAsk.lua).
 --      Every listing of every tracked or gathered item: cheapest price, quantity, and the 20-unit depth price.
 --   2. Quick scan: batched browse searches (50 items per request) for every tracked item. No cooldown, a few seconds.
 --   3. Passive: any browse results that show tracked items (your own AH searches, other addons' scans).
@@ -442,38 +442,97 @@ ns.On("ITEM_SEARCH_RESULTS_UPDATED", function() lastForeign = GetTime() end)
 -- AH open / close
 ---------------------------------------------------------------------------
 local openToken
+
+-- Age in seconds of the newest full or quick scan (browse samples don't count), or nil if none.
+local function NewestScanAge()
+    local scans = ns.Realm().scans
+    for i = #scans, math.max(1, #scans - 20), -1 do
+        if scans[i][2] ~= "browse" then return time() - scans[i][1] end
+    end
+    return nil
+end
+
+-- What a scan on opening the AH would do now: full (off cooldown), quick (prices stale), both or neither.
+local function ScanWanted()
+    local age = NewestScanAge()
+    local full = ns.FullCooldown() == 0
+    local stale = age == nil or age > AUTO_QUICK_AGE
+    return full, stale, age
+end
+
+local function AgeText(age)
+    if not age then return "no scan yet" end
+    if age < 3600 then return ("prices %d min old"):format(math.floor(age / 60)) end
+    if age < 2 * 86400 then return ("prices %d h old"):format(math.floor(age / 3600)) end
+    return ("prices %d days old"):format(math.floor(age / 86400))
+end
+
+-- Settings "scanOnOpen": "ask" (the shared AHScanAsk prompt), "auto" (scan right away, as autoFull/autoScan
+-- allow) or "off".
+local function AskToScan()
+    local full, stale, age = ScanWanted()
+    local offers = {}
+    if full then
+        offers[#offers + 1] = { kind = "full", label = "Full scan", run = function()
+            log.info("Prompt: full scan picked")
+            ns.StartFullScan(true)
+        end }
+    end
+    if stale then
+        offers[#offers + 1] = { kind = "quick", label = "Quick scan", run = function()
+            log.info("Prompt: quick scan picked")
+            ns.StartQuickScan(true)
+        end, tip = "Just your tracked items: a few seconds, no cooldown." }
+    end
+    if #offers == 0 then
+        log.info("Scan prompt: nothing to offer (full scan on cooldown %ds, %s)", ns.FullCooldown(), AgeText(age))
+        return
+    end
+    log.info("Scan prompt: offering full=%s quick=%s (%s)", tostring(full), tostring(stale), AgeText(age))
+    AHScanAsk.Offer("AuctionTides", offers, AgeText(age))
+end
+
+AHScanAsk.OnChoice("AuctionTides", function(choice) log.info("Scan prompt answered: %s", choice) end)
+
+local function AutoScan()
+    if replicate then
+        log.info("Auto-scan decision: none (a full scan is already %s)", replicate)
+    elseif quick then
+        log.info("Auto-scan decision: none (quick scan running)")
+    elseif ns.db.settings.autoFull and ns.FullCooldown() == 0 then
+        log.info("Auto-scan decision: full scan (off cooldown, no other addon started one)")
+        ns.StartFullScan(false)
+    elseif ns.db.settings.autoScan then
+        local _, stale, age = ScanWanted()
+        if stale then
+            log.info("Auto-scan decision: quick scan (%s)", AgeText(age))
+            ns.StartQuickScan(false)
+        else
+            log.info("Auto-scan decision: none (%s)", AgeText(age))
+        end
+    else
+        log.info("Auto-scan decision: none (autoFull and autoScan off)")
+    end
+end
+
 ns.On("AUCTION_HOUSE_SHOW", function()
     ns.ahOpen = true
     local token = {}
     openToken = token
+    local mode = ns.db.settings.scanOnOpen
     local last = ns.LastScan()
-    log.info("AH opened: autoFull=%s autoScan=%s, full cooldown %ds, last scan %s", tostring(ns.db.settings.autoFull),
-        tostring(ns.db.settings.autoScan), ns.FullCooldown(), last and (time() - last[1] .. "s ago (" .. last[2] .. ")") or "never")
-    ns.After(AUTO_DELAY, "AutoScan", function()
-        if openToken ~= token or not ns.ahOpen then return end
-        if replicate then
-            log.info("Auto-scan decision: none (a full scan is already %s)", replicate)
-        elseif quick then
-            log.info("Auto-scan decision: none (quick scan running)")
-        elseif ns.db.settings.autoFull and ns.FullCooldown() == 0 then
-            log.info("Auto-scan decision: full scan (off cooldown, no other addon started one)")
-            ns.StartFullScan(false)
-        elseif ns.db.settings.autoScan then
-            local newest = 0
-            for i = #ns.Realm().scans, math.max(1, #ns.Realm().scans - 20), -1 do
-                local s = ns.Realm().scans[i]
-                if s[2] ~= "browse" then newest = s[1] break end
-            end
-            if time() - newest > AUTO_QUICK_AGE then
-                log.info("Auto-scan decision: quick scan (newest scan %ds old)", time() - newest)
-                ns.StartQuickScan(false)
-            else
-                log.info("Auto-scan decision: none (newest scan only %ds old)", time() - newest)
-            end
-        else
-            log.info("Auto-scan decision: none (auto scans off)")
-        end
-    end)
+    log.info("AH opened: scanOnOpen=%s autoFull=%s autoScan=%s, full cooldown %ds, last scan %s", tostring(mode),
+        tostring(ns.db.settings.autoFull), tostring(ns.db.settings.autoScan), ns.FullCooldown(),
+        last and (time() - last[1] .. "s ago (" .. last[2] .. ")") or "never")
+    if mode == "ask" then
+        AskToScan()
+    elseif mode == "auto" then
+        ns.After(AUTO_DELAY, "AutoScan", function()
+            if openToken == token and ns.ahOpen then AutoScan() end
+        end)
+    else
+        log.info("Scan on open: off")
+    end
     ns.Fire("STATE")
 end)
 
