@@ -87,7 +87,8 @@ end
 local function ReagentCost(itemID)
     local basis = ns.CostBasis(itemID, 1)
     if basis then return basis.unit, basis.parts[1].kind == "bought" and "you paid" or "your craft" end
-    return ns.ReagentPrice(itemID)
+    local now, _, src = ns.ReagentPrice(itemID)
+    return now, src
 end
 
 ---------------------------------------------------------------------------

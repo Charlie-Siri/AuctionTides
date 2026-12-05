@@ -64,7 +64,7 @@ local function CreateRow(i)
     row:SetHeight(ROW_H)
     row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(i - 1) * ROW_H)
     row:SetPoint("RIGHT", content, "RIGHT", 0, 0)
-    row:RegisterForClicks("LeftButtonUp")
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     local hl = row:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints()
     hl:SetColorTexture(1, 1, 1, 0.08)
@@ -94,10 +94,16 @@ local function CreateRow(i)
     row.c3:SetWordWrap(false)
     row.header = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     row.header:SetPoint("LEFT", 4, 0)
+    row.toggle = row:CreateTexture(nil, "ARTWORK")
+    row.toggle:SetSize(14, 14)
+    row.toggle:SetPoint("LEFT", 3, 0)
 
-    row:SetScript("OnClick", function(self)
+    row:SetScript("OnClick", function(self, button)
         local d = self.data
-        if not d or d.header then return end
+        if not d then return end
+        if d.collapseKey then return ns.ToggleSection(d.collapseKey, button == "RightButton") end
+        if d.action then return d.action() end
+        if d.header or button ~= "LeftButton" then return end
         if d.itemID and IsModifiedClick and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink then
             ChatEdit_InsertLink(ns.ItemLink(d.itemID))
             return
@@ -114,10 +120,14 @@ local function CreateRow(i)
             GameTooltip:SetItemByID(d.itemID)
             if d.tip then GameTooltip:AddLine(d.tip, 0.8, 0.8, 0.8, true) end
             GameTooltip:Show()
-        elseif d.tip then
+        elseif d.tip or d.collapseKey then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:AddLine(d.header or d.name)
-            GameTooltip:AddLine(d.tip, 1, 1, 1, true)
+            if d.tip then GameTooltip:AddLine(d.tip, 1, 1, 1, true) end
+            if d.collapseKey then
+                GameTooltip:AddLine(("Click to %s this section. Right-click: every section in this tab."):format(
+                    d.folded and "open" or "fold"), 0.5, 0.8, 1, true)
+            end
             GameTooltip:Show()
         end
     end)
@@ -130,6 +140,15 @@ local function DrawRows()
     for i, d in ipairs(rowData) do
         local row = rows[i] or CreateRow(i)
         row.data = d
+        row.name:SetWidth(d.wide and (LIST_W - 30) or (C1_RIGHT - C1_W - 26))
+        row.header:ClearAllPoints()
+        row.header:SetPoint("LEFT", d.collapseKey and 20 or 4, 0)
+        if d.collapseKey then
+            row.toggle:SetTexture(d.folded and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+            row.toggle:Show()
+        else
+            row.toggle:Hide()
+        end
         if d.header then
             row.header:SetText(d.header)
             row.header:Show()
@@ -149,6 +168,14 @@ local function DrawRows()
     end
     for i = #rowData + 1, #rows do rows[i]:Hide(); rows[i].data = nil end
     content:SetHeight(math.max(#rowData * ROW_H, 1))
+    -- The row under the mouse may hold another line now (a section folded, a tab changed): redo its tooltip.
+    local owner = GameTooltip:IsShown() and GameTooltip:GetOwner()
+    for _, row in ipairs(rows) do
+        if owner == row then
+            GameTooltip:Hide()
+            if row.data and row:IsShown() then row:GetScript("OnEnter")(row) end
+        end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -162,6 +189,56 @@ local function SortByName(list)
     end)
 end
 
+-- Column sort: rows carry their sort values (s1..s3 for the three number columns); the name sorts by item name.
+function ns.SortState(tab)
+    local sorts = ns.db.settings.sorts
+    sorts[tab] = sorts[tab] or {}
+    return sorts[tab]
+end
+local function Plain(text)
+    if type(text) ~= "string" then return nil end
+    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h%[?(.-)%]?|h", "%1"):gsub("^%s+", ""):lower()
+    return text ~= "" and text or nil
+end
+local SORT_GETTERS = {
+    col1 = function(d) return d.itemID and ns.ItemName(d.itemID) and ns.ItemName(d.itemID):lower() or Plain(d.name) end,
+    col2 = function(d) return d.s1 end,
+    col3 = function(d) return d.s2 end,
+    col4 = function(d) if d.s3 ~= nil then return d.s3 end return Plain(d.c3) end,
+}
+-- Sorts one section's rows in place by the tab's column sort (no sort: the order they were built in).
+local function SortSection(list)
+    return ns.SortRows(list, ns.SortState(Tab()), SORT_GETTERS)
+end
+
+-- A section header that folds and unfolds on click (remembered per tab). Returns true when its rows should be shown.
+local function SectionHeader(key, text, tip)
+    local full = Tab() .. ":" .. key
+    local folded = ns.db.settings.collapsed[full] == true
+    rowData[#rowData + 1] = { header = text, tip = tip, collapseKey = full, folded = folded }
+    return not folded
+end
+
+-- Fold or unfold one section, or (all) every section on this tab the same way.
+function ns.ToggleSection(key, all)
+    local c = ns.db.settings.collapsed
+    local fold = not c[key]
+    if all then
+        for _, d in ipairs(rowData) do if d.collapseKey then c[d.collapseKey] = fold or nil end end
+    else
+        c[key] = fold or nil
+    end
+    log.info("%s %s", fold and "Folded" or "Opened", all and ("every section on " .. Tab()) or key)
+    ns.Refresh()
+end
+
+local function AgeText(seconds)
+    local h = seconds / 3600
+    if h < 1 then return ("%d min"):format(math.max(1, math.floor(seconds / 60))) end
+    if h < 48 then return ("%d h"):format(math.floor(h)) end
+    return ("%d days"):format(math.floor(h / 24))
+end
+
 local function CellPct(cell, pct, goodWhenNegative)
     if not cell then return Gray("not enough data") end
     return ("%s %s"):format(ns.CellLabel(cell), ns.Pct(pct, goodWhenNegative))
@@ -169,16 +246,35 @@ end
 
 local function BuildNow()
     local now = ns.NowActions()
-    local function section(title, entries, tip, fill)
-        rowData[#rowData + 1] = { header = ("%s (%d)"):format(title, #entries), tip = tip }
+    -- Buy now, Cheap but wait and Selling high only use prices from the last few hours: say so when there are none.
+    local last = ns.LastPriceScan()
+    local age = last and time() - last[1]
+    local stale = not age or age > ns.FRESH_HOURS * 3600
+    if stale then
+        rowData[#rowData + 1] = { wide = true,
+            name = "|cffffd040" .. (age and ("Prices are %s old: click to scan for what to buy now."):format(AgeText(age))
+                or "No scan yet: click to scan for what to buy now.") .. "|r",
+            tip = ("Buy now, Cheap but wait and Selling high only use prices from the last %d hours%s. "):format(ns.FRESH_HOURS,
+                last and (", and your newest scan was " .. date("%a %H:%M", last[1])) or "")
+                .. "Click for a quick scan (your tracked items, a few seconds) while the Auction House is open, "
+                .. "or pick a scan when it asks as you open the AH.",
+            action = function() ns.StartQuickScan(true) end }
+    end
+    local staleEmpty = stale and "nothing yet: no fresh prices (scan at the AH)" or nil
+    local function section(key, title, entries, tip, fill, opts)
+        opts = opts or {}
+        if not SectionHeader(key, ("%s (%d)"):format(title, #entries), tip) then return end
         if #entries == 0 then
-            rowData[#rowData + 1] = { name = Gray("  nothing right now") }
+            rowData[#rowData + 1] = { name = Gray("  " .. (opts.empty or "nothing right now")), wide = true }
         end
+        local list = {}
         for _, e in ipairs(entries) do
             local d = { itemID = e.itemID }
             fill(d, e)
-            rowData[#rowData + 1] = d
+            list[#list + 1] = d
         end
+        for _, d in ipairs(SortSection(list)) do rowData[#rowData + 1] = d end
+        for _, extra in ipairs(opts.after or {}) do rowData[#rowData + 1] = extra end
     end
     local SIGNAL = { rebound = "|cff40ff40", unproven = "|cffffd040", falling = "|cffff6060", dropping = "|cffff6060",
         rising = "|cffffd040", fallsback = "|cff40ff40" }
@@ -195,6 +291,8 @@ local function BuildNow()
         -- Bought or crafted: % vs what you paid (after the AH cut). Otherwise: % vs usual.
         if e.basis then d.c2 = ns.Pct(e.profitPct, false)
         else d.c2 = (a.dev or a.nowPct) and ns.Pct(a.dev or a.nowPct, false) or "" end
+        d.s1 = not (a.unlisted and not a.price) and e.price or nil
+        d.s2 = e.basis and e.profitPct or a.dev or a.nowPct
         d.c3 = (e.color or "") .. e.why .. (e.color and "|r" or "")
         local tip = { ("You have %s."):format(ns.HaveText(e)) }
         for _, line in ipairs(e.tip) do tip[#tip + 1] = line end
@@ -204,10 +302,6 @@ local function BuildNow()
     end
     local bankNote = ns.BankSeen() and (" Bank as of your last visit, %s."):format(date("%a %d %b %H:%M", ns.BankSeen()))
         or " Open your bank once so what's in it counts too."
-    section("|cff40ff40Time to sell: yours|r", yours.now, "Tradable items in your bags and bank worth selling now. Items you bought "
-        .. "on the AH or crafted: when selling now beats what you paid, after the 5% AH cut (the % column is the profit). "
-        .. "Looted or gathered items (nothing paid): above usual, nobody else selling, the market falling, or no better time "
-        .. "this week. Price = now, each; Gray x20 = how many you have." .. bankNote, fillYours)
     local hidden = {}
     if yours.noData > 0 then hidden[#hidden + 1] = ("%d without a recent price (a full scan records them)"):format(yours.noData) end
     if yours.vendor > 0 then hidden[#hidden + 1] = ("%d the vendor pays more for"):format(yours.vendor) end
@@ -217,19 +311,24 @@ local function BuildNow()
         hidden[#hidden + 1] = ("%d under what you paid (%s%s)"):format(#yours.under, table.concat(names, ", "),
             #yours.under > 3 and ", ..." or "")
     end
-    if #hidden > 0 then rowData[#rowData + 1] = { name = Gray("  Not listed: " .. table.concat(hidden, ", ")) } end
+    local after = #hidden > 0 and { { name = Gray("  Not listed: " .. table.concat(hidden, ", ")), wide = true } } or nil
+    section("yours", "|cff40ff40Time to sell: yours|r", yours.now, "Tradable items in your bags and bank worth selling now. Items you bought "
+        .. "on the AH or crafted: when selling now beats what you paid, after the 5% AH cut (the % column is the profit). "
+        .. "Looted or gathered items (nothing paid): above usual, nobody else selling, the market falling, or no better time "
+        .. "this week. Price = now, each; Gray x20 = how many you have." .. bankNote, fillYours, { after = after })
     if #yours.later > 0 then
-        section("|cff80c0ffYours: sell later|r", yours.later, "Items you bought or crafted that sell for less than you paid right now, "
+        section("later", "|cff80c0ffYours: sell later|r", yours.later, "Items you bought or crafted that sell for less than you paid right now, "
             .. "but should beat it later this week; and looted or gathered items that should sell for at least 3% more later "
             .. "this week (after the AH cut). Come back then.", fillYours)
     end
-    section("|cff40ff40Buy now|r", now.buy, "Fresh prices clearly below where the item's trend says they should be (or its usual cheapest hour). "
+    section("buy", "|cff40ff40Buy now|r", now.buy, "Fresh prices clearly below where the item's trend says they should be (or its usual cheapest hour). "
         .. "Green \"rebounds\": earlier dips like this went up again, or the trend is rising. Yellow \"unproven\": no record yet.",
         function(d, e)
             local a = e.a
             local price = a.price or a.expected
             d.c1 = ns.Money(price)
             d.c2 = ns.Pct(a.dev or a.nowPct, true)
+            d.s1, d.s2 = price, a.dev or a.nowPct
             local tip = { ("Buy: %s."):format(a.reason) }
             if a.evidence then tip[#tip + 1] = a.evidence:gsub("^%l", string.upper) .. "." end
             -- When to come back and sell: the best slot within a week, after the dip has had time to recover.
@@ -237,6 +336,7 @@ local function BuildNow()
             local gain = plan and price and ns.AfterCut(plan.price) - price
             if gain and gain > 0 then
                 d.c3 = (SIGNAL[a.signal] or "") .. "sell " .. ns.CellLabel(plan.cell) .. "|r"
+                d.s3 = plan.hours   -- soonest sale first
                 tip[#tip + 1] = ("Come back to sell: %s, %s. Expected about %s (%s vs today), %s each after the AH cut."):format(
                     ns.CellLabel(plan.cell, true), ns.InText(plan.hours), ns.Money(plan.price), ns.Pct(plan.price / price - 1, false),
                     ns.Money(gain))
@@ -252,36 +352,41 @@ local function BuildNow()
                 tip[#tip + 1] = Gray("No day/time pattern yet, so no sell time to suggest.")
             end
             d.tip = table.concat(tip, "\n")
-        end)
-    section("|cffff6060Cheap, but wait|r", now.wait, "Below usual, but the price is falling (or earlier dips like this kept going): "
+        end, { empty = staleEmpty })
+    section("wait", "|cffff6060Cheap, but wait|r", now.wait, "Below usual, but the price is falling (or earlier dips like this kept going): "
         .. "it will likely be cheaper later. Not a buy yet.",
         function(d, e)
             local a = e.a
             d.c1 = ns.Money(a.price or a.expected)
             d.c2 = Gray(("%+.0f%%"):format((a.dev or a.nowPct or 0) * 100))   -- cheap, but not good news
+            d.s1, d.s2 = a.price or a.expected, a.dev or a.nowPct
             d.c3 = Signal(a, "falling")
             d.tip = ("Wait: %s, but %s."):format(a.reason, a.evidence or "")
-        end)
-    section("|cffffd040Selling high|r", now.sell, "Tracked items with fresh prices clearly above usual, nobody selling, or the hour "
+        end, { empty = staleEmpty })
+    section("sell", "|cffffd040Selling high|r", now.sell, "Tracked items with fresh prices clearly above usual, nobody selling, or the hour "
         .. "it usually sells highest, whether you have any or not (craft them, or farm them).",
         function(d, e)
             local a = e.a
             d.c1 = a.unlisted and Gray("none listed") or ns.Money(a.price or a.expected)
             d.c2 = a.unlisted and "" or ns.Pct(a.dev or a.nowPct, false)
+            d.s1 = not a.unlisted and (a.price or a.expected) or nil
+            d.s2 = not a.unlisted and (a.dev or a.nowPct) or nil
             d.c3 = a.unlisted and "no competition" or Signal(a, a.seasonal and "usual high time" or "above usual")
             d.tip = "Sell: " .. a.reason .. (a.evidence and (".\n" .. a.evidence:gsub("^%l", string.upper) .. ".") or "")
-        end)
-    section("|cff80c0ffCraft and sell now|r", now.craft, "Your recipes whose sale (after the 5% AH cut) beats the reagent cost right now.",
+        end, { empty = staleEmpty })
+    section("craft", "|cff80c0ffCraft and sell now|r", now.craft, "Your recipes whose sale (after the 5% AH cut) beats the reagent cost right now.",
         function(d, e)
             d.c1 = ns.Money(e.m.marginNow)
             d.c2 = e.m.cost and e.m.cost > 0 and ns.Pct(e.m.marginNow / e.m.cost, false) or ""
+            d.s1, d.s2 = e.m.marginNow, e.m.cost and e.m.cost > 0 and e.m.marginNow / e.m.cost or nil
             d.c3 = e.a and e.a.sellCell and ("best " .. ns.CellLabel(e.a.sellCell)) or ""
             d.tip = ("Margin per craft now; reagents %s, sale %s."):format(ns.Money(e.m.cost), ns.Money(e.m.saleNow))
         end)
-    section("Coming up (24 h)", now.soon, "Items whose usual cheapest / most expensive time starts within a day.",
+    section("soon", "Coming up (24 h)", now.soon, "Items whose usual cheapest / most expensive time starts within a day.",
         function(d, e)
             d.c1 = ns.Money(e.a.r.typical * (1 + e.pct))
             d.c2 = ns.Pct(e.pct, e.kind == "buy")
+            d.s1, d.s2, d.s3 = e.a.r.typical * (1 + e.pct), e.pct, e.hours
             d.c3 = ("%s in %dh"):format(e.kind == "buy" and "|cff40ff40buy|r" or "|cffffd040sell|r", e.hours)
             d.tip = ("Usually %s %s (%s)."):format(e.kind == "buy" and "cheapest" or "most expensive", ns.CellLabel(e.cell, true),
                 ns.Pct(e.pct, e.kind == "buy"))
@@ -300,8 +405,9 @@ local function BuildItems(category)
     for _, group in ipairs(order) do
         local list = groups[group]
         SortByName(list)
-        rowData[#rowData + 1] = { header = ("%s (%d)"):format(group, #list) }
-        for _, id in ipairs(list) do
+        local open = SectionHeader(group, ("%s (%d)"):format(group, #list))
+        local section = {}
+        for _, id in ipairs(open and list or {}) do
             local a = ns.Advice(id)
             local d = { itemID = id }
             if not a or not a.r.typical then
@@ -310,14 +416,17 @@ local function BuildItems(category)
                 d.c1 = ns.Money(a.r.typical)
                 d.c2 = a.price and ns.Pct(a.dev, true) or (a.unlisted and Gray("none") or Gray("-"))
                 d.c3 = CellPct(a.buyCell, a.buyPct, true)
+                d.s1, d.s2, d.s3 = a.r.typical, a.price and a.dev or nil, a.buyCell and a.buyPct or nil
             else
                 local m = ns.CraftMargin(id)
                 d.c1 = m and m.marginNow and ns.Money(m.marginNow) or Gray(m and "missing prices" or "-")
                 d.c2 = a.price and ns.Pct(a.dev, false) or (a.unlisted and Gray("none") or Gray("-"))
                 d.c3 = CellPct(a.sellCell, a.sellPct, false)
+                d.s1, d.s2, d.s3 = m and m.marginNow, a.price and a.dev or nil, a.sellCell and a.sellPct or nil
             end
-            rowData[#rowData + 1] = d
+            section[#section + 1] = d
         end
+        for _, d in ipairs(SortSection(section)) do rowData[#rowData + 1] = d end
     end
 end
 
@@ -343,22 +452,26 @@ local function BuildPatterns()
         counts[cat] = (counts[cat] or 0) + 1
     end
     for _, cat in ipairs({ "reagent", "craft" }) do
-        rowData[#rowData + 1] = { header = cat == "reagent" and "Reagents" or "Crafts" }
+        if SectionHeader(cat, cat == "reagent" and "Reagents" or "Crafts") then
         local cells = ns.CategoryPattern(cat)
         local key = "all:" .. cat
         local minC, minPct, swing = GroupSummary(cells or {})
         rowData[#rowData + 1] = { groupKey = key, name = "|cffffffffAll " .. (cat == "reagent" and "reagents" or "crafts") .. "|r",
             c1 = tostring(counts[cat] or 0), c2 = swing and ("%.0f%%"):format(swing * 100) or Gray("-"), c3 = CellPct(minC, minPct, true),
             tip = "Every item of this kind pooled together: the most data, the broadest pattern." }
+        local section = {}
         for _, gkey in ipairs(ns.GroupKeys()) do
             local group, gcat = GroupName(gkey)
             if gcat == cat then
                 local gcells = ns.GroupPatternByKey(gkey)
                 local gminC, gminPct, gswing = GroupSummary(gcells or {})
-                rowData[#rowData + 1] = { groupKey = gkey, name = "  " .. group, c1 = tostring(counts[gkey] or 0),
+                section[#section + 1] = { groupKey = gkey, name = "  " .. group, c1 = tostring(counts[gkey] or 0),
                     c2 = gswing and ("%.0f%%"):format(gswing * 100) or Gray("-"), c3 = CellPct(gminC, gminPct, true),
+                    s1 = counts[gkey] or 0, s2 = gswing, s3 = gminC and gminPct or nil,
                     tip = "Swing: how much prices move between the cheapest and most expensive time of the week." }
             end
+        end
+        for _, d in ipairs(SortSection(section)) do rowData[#rowData + 1] = d end
         end
     end
 end
@@ -959,11 +1072,12 @@ function ns.Refresh()
     elseif tab == "reagents" then BuildItems("reagent")
     elseif tab == "crafts" then BuildItems("craft")
     else BuildPatterns() end
-    for i, t in ipairs(HEADERS[tab]) do headers[i]:SetText(t) end
+    for i, t in ipairs(HEADERS[tab]) do headers[i]:SetLabel(t); headers[i]:Refresh() end
     for _, b in ipairs(tabButtons) do b:SetEnabled(b.key ~= tab) end
     allCheck:SetChecked(ns.db.settings.allChars)
     local hasItems = false
-    for _, d in ipairs(rowData) do if d.itemID or d.groupKey then hasItems = true break end end
+    -- A folded section counts: its header must stay to open it again.
+    for _, d in ipairs(rowData) do if d.itemID or d.groupKey or d.folded then hasItems = true break end end
     if not hasItems and (tab ~= "now" or not ns.LastScan()) then
         emptyText:SetText(EMPTY[tab])
         emptyText:Show()
@@ -1046,11 +1160,16 @@ local function CreateWindow()
     statusText:SetJustifyH("LEFT")
 
     local hy = TOP + 12
+    -- Column headers sort the rows inside each section (click: ascending, descending, off), per tab.
     local function Header(i, point, x, width, justify)
-        local h = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        local h = ns.SortHeader({ parent = frame, key = "col" .. i, width = width, justify = justify,
+            getState = function() return ns.SortState(Tab()) end,
+            onChange = function()
+                local state = ns.SortState(Tab())
+                log.info("Sort %s: %s %s", Tab(), tostring(state.key), tostring(state.dir))
+                ns.Refresh()
+            end })
         h:SetPoint(point, frame, "TOPLEFT", 12 + x, hy)
-        h:SetWidth(width)
-        h:SetJustifyH(justify)
         headers[i] = h
     end
     Header(1, "LEFT", 22, 150, "LEFT")

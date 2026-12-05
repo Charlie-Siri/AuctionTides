@@ -106,6 +106,14 @@ function ns.LastScan()
     return scans[#scans]
 end
 
+-- The newest full or quick scan (prices for your tracked items), not just someone's AH search.
+function ns.LastPriceScan()
+    local scans = ns.Realm().scans
+    for i = #scans, 1, -1 do
+        if scans[i][2] == "full" or scans[i][2] == "quick" then return scans[i] end
+    end
+end
+
 -- Write changed series back to their strings and drop samples past the retention window.
 function ns.FlushHistory(trimAll)
     local realm = ns.Realm()

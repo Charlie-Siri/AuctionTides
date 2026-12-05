@@ -27,6 +27,8 @@ local DB_DEFAULTS = {
         allChars = false,      -- lists show every tracked item, not just this character's
         sellReminder = true,   -- at the AH, say in chat when something in your bags or bank is worth selling now
         window = {},
+        collapsed = {},        -- [tab:section] = true: list sections folded away (click a section header)
+        sorts = {},            -- [tab] = { key = "col1".."col4", dir = "asc" | "desc" }: column sort inside each section
     },
 }
 

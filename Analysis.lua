@@ -31,6 +31,7 @@ local TYPICAL_HOURS = 14 * 24
 local SHRINK = 3             -- group weight, in samples
 local GROUP_MIN = 6          -- group cells need this many samples to be used
 local FRESH_HOURS = 2        -- the newest price counts as "now" for this long
+ns.FRESH_HOURS = FRESH_HOURS
 local AH_CUT = 0.05
 local TREND_HOURS = 14 * 24  -- the trend line fits this much history
 local TREND_MIN_DAYS = 4     -- days with prices needed for a trend

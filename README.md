@@ -28,6 +28,11 @@ It covers two kinds of items:
 | **Crafts** | Margin now, price now vs. typical, and the best time to sell. |
 | **Patterns** | The same heatmap pooled over whole groups (all Herbs, all your Alchemy crafts...), which has the most data. |
 
+**Sections fold:** click a section header (+/-) to fold or open it, right-click one to fold or open every section on that tab. Folded sections stay folded.
+**Columns sort:** click a column header (Item, Price, vs usual, Why / when...) to sort the rows inside each section: ascending, descending, then off (the usual order, best first). Each tab keeps its own sort.
+
+**Buy now needs fresh prices.** Buy now, Cheap but wait and Selling high only use prices from the last 2 hours. When your newest full or quick scan is older, the Now tab starts with "Prices are 5 h old: click to scan for what to buy now" (a click starts a quick scan at the AH), and those sections say "nothing yet: no fresh prices".
+
 Click an item for its **chart** (the default) or its **pattern** (buttons at the top right of the detail panel).
 
 The **chart** shows the item's price over the last two weeks (white line, one point per 4 hours), its **trend line** (red falling, green rising, gray flat), the 2-week typical price (dashes) and the latest price (yellow dot). Hover it for the price, time and number listed at any point. Under it: the verdict (BUY NOW, CHEAP BUT WAIT, SELL NOW), the evidence ("after 5 earlier dips like this it went up again 5 times, median +19% within 4 days" or "the price is falling 7% a week"), and the trend.
@@ -85,3 +90,4 @@ Similar ideas exist on CurseForge (AH Price Tracker, TreenAH, AuctionTrends, Har
 
 - `luajit tests/trend_sim.lua`: five synthetic markets (steady with dips that recover, falling 8% a week, falling with a dip, rising with a dip, staircase down) and the verdict each one must get, with stand-ins for the WoW API.
 - Sandbox use case `AuctionTides/trends` (in `addon-sandbox/profile/usecases/`): four weeks of generated prices for five materials, the Now tab's Buy / Cheap but wait / Sell sections, the chart and the Pattern/Chart toggle.
+- Sandbox use case `AuctionTides/sections`: folding sections (click, right-click for all), column sorting inside a section, and the "prices are too old" line.
