@@ -11,7 +11,7 @@ It covers two kinds of items:
 
 - `./install.sh` links this folder into WoW Forever's AddOns folder (once).
 - Open each profession window once so it knows your recipes.
-- Open the Auction House. The window opens on the **Now** tab, and nothing scans until you say so: a small **Scan the Auction House?** window asks first (`/tides onopen auto` scans right away instead, as before; `off` never asks). It offers:
+- Open the Auction House and click **Auction Tides** under its window to open the window (`/tides autoopen on` opens it with the AH, on the **Now** tab). Nothing scans until you say so: a small **Scan the Auction House?** window asks first (`/tides onopen auto` scans right away instead, as before; `off` never asks). It offers:
   - **Full scan (every addon):** if the 15-minute server cooldown allows it. One request, read by Auction Tides, VendorPrinter and WaylaidWise alike. If another addon started a full scan, that one is read too.
   - **AuctionTides: Quick scan:** just your tracked items (a few seconds, no cooldown), if the newest scan is over 45 minutes old.
   - **Not now:** use the AH right away.
@@ -32,6 +32,12 @@ It covers two kinds of items:
 **Columns sort:** click a column header (Item, Price, vs usual, Why / when...) to sort the rows inside each section: ascending, descending, then off (the usual order, best first). Each tab keeps its own sort.
 
 **Buy now needs fresh prices.** Buy now, Cheap but wait and Selling high only use prices from the last 2 hours. When your newest full or quick scan is older, the Now tab starts with "Prices are 5 h old: click to scan for what to buy now" (a click starts a quick scan at the AH), and those sections say "nothing yet: no fresh prices".
+
+**Deposits on tooltips.** Item tooltips anywhere (bags, bank, chat links) say what posting the item on the AH costs, for 12, 24 and 48 hours, and for the whole stack you hover: "Auction Tides deposit 12h 15s · 24h 30s · 48h 60s". The game only works deposits out at the AH, so each visit asks it for the exact deposit of everything in your bags (kept, and shown without "about") and learns the rate: the share of the vendor price per duration, and any minimum deposit. Other items are estimated from their vendor price at that rate and say "(about)"; until your first visit the rate is retail's (15%, 30%, 60%). Soulbound and quest items get no line. `/tides deposit` shows the rates in use, `/tides deposit off` hides the line.
+
+**Totals on the Auctions tab.** On the AH's own Auctions tab, every row of more than one item shows its total ("= 20g 75s": the quantity times the unit price it shows), in the item column; in a commodity's list, after the quantity. Under the window: "Your auctions: 12 up, 345g (328g after the AH cut) · 2 sold: 30g". Sold rows count at what they sold for, bid-only auctions at their bid.
+
+**Buttons under the AH window.** Auction Tides, Farm Folio, WaylaidWise and VendorPrinter each put a button in one row under the AH window (they share `AHButtons.lua`), right to left in that order, so none overlap.
 
 Click an item for its **chart** (the default) or its **pattern** (buttons at the top right of the detail panel).
 
@@ -72,10 +78,11 @@ The **pattern** is the heatmap: 7 days × six 4-hour blocks (your local time). G
 | `/tides ignore <link>` / `unignore` | Never record or show an item |
 | `/tides onopen ask\|auto\|off` | When the AH opens: ask whether to scan (default), scan right away, or nothing |
 | `/tides autoscan`, `autofull` `[on\|off]` | Which scans `auto` runs: quick scan / full scan (both on) |
-| `/tides autoopen [on\|off]` | Open the window with the AH (on) |
+| `/tides autoopen [on\|off]` | Open the window with the AH (off: use the Auction Tides button under the AH window) |
 | `/tides unlearned [on\|off]` | Also track crafts of recipes you haven't learned |
 | `/tides threshold <buy%> [sell%]` | How far from the expected price counts as "buy/sell now", and how big earlier dips/spikes must be to count (default 7) |
 | `/tides retention <days>` | History length (default 120, minimum 14) |
+| `/tides deposit [on\|off]` | The deposit line on tooltips; without on/off, the rates it uses |
 | `/tides tooltip [on\|off]`, `progress <milestones\|all\|off>` | Tooltip lines; chat progress during scans |
 | `/tides stats`, `debug` | Data size and coverage; client and API check |
 | `/tides reset confirm` | Delete this realm/faction's history |
@@ -91,3 +98,4 @@ Similar ideas exist on CurseForge (AH Price Tracker, TreenAH, AuctionTrends, Har
 - `luajit tests/trend_sim.lua`: five synthetic markets (steady with dips that recover, falling 8% a week, falling with a dip, rising with a dip, staircase down) and the verdict each one must get, with stand-ins for the WoW API.
 - Sandbox use case `AuctionTides/trends` (in `addon-sandbox/profile/usecases/`): four weeks of generated prices for five materials, the Now tab's Buy / Cheap but wait / Sell sections, the chart and the Pattern/Chart toggle.
 - Sandbox use case `AuctionTides/sections`: folding sections (click, right-click for all), column sorting inside a section, and the "prices are too old" line.
+- Sandbox use case `AuctionTides/deposit-totals`: the deposit line before and after a visit to the AH (learned rate and minimum), row totals and the sum under the window on the Auctions tab.

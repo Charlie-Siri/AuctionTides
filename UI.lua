@@ -1250,18 +1250,11 @@ ns.Listen("ITEMS", function() ns.Refresh() end)
 ns.Listen("STATE", UpdateStatus)
 
 ---------------------------------------------------------------------------
--- Auction House: open with it, button on its frame
+-- Auction House: a button under its window (and, with /tides autoopen on, open with it)
 ---------------------------------------------------------------------------
-local ahButton
+AHButtonRow.Add("AuctionTides", 1, "Auction Tides", "Auction Tides",
+    "What to buy and sell now, and the best day and hour for each item.", function() ns.ToggleWindow() end)
 ns.On("AUCTION_HOUSE_SHOW", function()
-    if not ahButton and AuctionHouseFrame then
-        ahButton = CreateFrame("Button", nil, AuctionHouseFrame, "UIPanelButtonTemplate")
-        ahButton:SetSize(110, 22)
-        ahButton:SetPoint("TOPRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", 0, -2)
-        ahButton:SetText("Auction Tides")
-        ahButton:SetScript("OnClick", function() ns.ToggleWindow() end)
-        log.debug("Button added under the AH window")
-    end
     if ns.db.settings.autoOpen and not (frame and frame:IsShown()) then
         ns.db.settings.tab = "now"
         ns.ShowWindow()

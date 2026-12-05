@@ -20,7 +20,8 @@ local DB_DEFAULTS = {
         sellThreshold = 0.07,  -- "sell now" when at least this far above typical
         includeUnlearned = false, -- also track crafts of recipes the character hasn't learned yet
         tooltip = true,
-        autoOpen = true,       -- open the window on the Now tab when the AH opens (and close it with the AH)
+        depositTip = true,     -- a line on item tooltips with the AH deposit (12h / 24h / 48h)
+        autoOpen = false,      -- open the window on the Now tab when the AH opens (and close it with the AH); else the button under the AH
         progressChat = "milestones",
         tab = "now",
         detailView = "chart",  -- item detail: "chart" (price, trend) or "pattern" (day x time heatmap)
@@ -244,6 +245,9 @@ ns.On("ADDON_LOADED", function(_, loaded)
     -- 0.5.0: scans on opening the AH ask first. Someone who had turned both auto scans off keeps them off.
     local old = AuctionTidesDB.settings
     if old and old.scanOnOpen == nil and old.autoScan == false and old.autoFull == false then old.scanOnOpen = "off" end
+    -- 0.8.0: the window no longer opens with the AH (a button under it does that); turned off once for everyone.
+    if old and not AuctionTidesDB.autoOpenOff then old.autoOpen = false end
+    AuctionTidesDB.autoOpenOff = true
     ApplyDefaults(AuctionTidesDB, DB_DEFAULTS)
     ApplyDefaults(AuctionTidesCharDB, CHAR_DEFAULTS)
     ns.db = AuctionTidesDB
@@ -384,6 +388,8 @@ SlashCmdList.AUCTIONTIDES = function(input)
         ns.Fire("DATA")
     elseif cmd == "tooltip" then
         Toggle("tooltip", "Tooltip timing lines", rest:lower())
+    elseif cmd == "deposit" or cmd == "deposits" then
+        if rest ~= "" then Toggle("depositTip", "Deposit line on tooltips", rest:lower()) else ns.PrintDeposits() end
     elseif cmd == "autoopen" then
         Toggle("autoOpen", "Open the window with the AH", rest:lower())
     elseif cmd == "sellreminder" or cmd == "remind" then
@@ -450,6 +456,7 @@ SlashCmdList.AUCTIONTIDES = function(input)
         print("  /tides autoopen [on|off] - open the window with the AH")
         print("  /tides remind [on|off] - at the AH, say in chat what you have that's worth selling now")
         print("  /tides tooltip [on|off], /tides progress <milestones|all|off>")
+        print("  /tides deposit [on|off] - the AH deposit line on tooltips, and the rates it uses")
         print("  /tides stats, /tides debug, /tides reset confirm, /tides forget")
         print("  /tides log [n], /tides log level <debug|info|warn|error>, /tides log echo [on|off], /tides log clear")
     end
