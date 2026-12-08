@@ -51,6 +51,7 @@ end
 -- Should a scan record this item's price?
 function ns.ShouldRecord(itemID)
     if ns.IsOwned and ns.IsOwned(itemID) and not ns.db.ignore[itemID] then return true end   -- yours: worth knowing its price
+    if ns.IsListed and ns.IsListed(itemID) and not ns.db.ignore[itemID] then return true end -- on the AH: are you undercut?
     local cached = recordCache[itemID]
     if cached ~= nil then return cached end
     local db = ns.db
@@ -89,6 +90,7 @@ function ns.ScanList()
     end
     for id in pairs(ns.db.tracked) do add(id) end
     for id in pairs(ns.db.watch) do add(id) end
+    for id in pairs(ns.Realm().listed or {}) do add(id) end   -- your auctions (AHPrice): their price decides if you're undercut
     for id in pairs(ns.Realm().series) do add(id) end
     table.sort(list)
     return list

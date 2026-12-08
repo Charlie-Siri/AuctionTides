@@ -37,6 +37,8 @@ It covers two kinds of items:
 
 **Totals under the Auctions tab.** While the AH's Auctions tab is open, two lines under the window add up your auctions: "On the way: 28g 50s (2 sold for 30g, after the AH cut)" is the money from sold auctions coming by mail, and "Still up: 345g (12 auctions, 328g after the AH cut if all sell)" is what everything still listed is worth. On WoW Forever the Buyout column is already each auction's whole price, so that's what is added up; bid-only auctions count at their bid.
 
+**AH price in the Bid column.** Hardly anyone bids, so on the Auctions tab the Bid column of each auction you have up shows instead what the same quantity costs at the AH's cheapest price, from the newest scan (the header reads "AH Price"): red when someone sells it for less than you (undercut), green when you're the cheapest or tied. A price older than 2 hours shows its age ("~5h"): scan again. Hovering the row gives the price each, how long ago it was seen, and by how much you're undercut. Every scan records the price of the items you have up, even if nothing else tracks them. Auctions someone has bid on keep their bid. `/tides ahprice off` gives Blizzard its column back.
+
 **Buttons under the AH window.** Auction Tides, Farm Folio, WaylaidWise and VendorPrinter each put a button in one row under the AH window (they share `AHButtons.lua`), right to left in that order, so none overlap.
 
 Click an item for its **chart** (the default) or its **pattern** (buttons at the top right of the detail panel).
@@ -83,6 +85,7 @@ The **pattern** is the heatmap: 7 days × six 4-hour blocks (your local time). G
 | `/tides threshold <buy%> [sell%]` | How far from the expected price counts as "buy/sell now", and how big earlier dips/spikes must be to count (default 7) |
 | `/tides retention <days>` | History length (default 120, minimum 14) |
 | `/tides deposit [on\|off]` | The deposit line on tooltips; without on/off, the rates it uses |
+| `/tides ahprice [on\|off]` | The Auctions tab's Bid column shows the AH price of your auctions, red when undercut |
 | `/tides tooltip [on\|off]`, `progress <milestones\|all\|off>` | Tooltip lines; chat progress during scans |
 | `/tides stats`, `debug` | Data size and coverage; client and API check |
 | `/tides reset confirm` | Delete this realm/faction's history |
@@ -98,4 +101,5 @@ Similar ideas exist on CurseForge (AH Price Tracker, TreenAH, AuctionTrends, Har
 - `luajit tests/trend_sim.lua`: five synthetic markets (steady with dips that recover, falling 8% a week, falling with a dip, rising with a dip, staircase down) and the verdict each one must get, with stand-ins for the WoW API.
 - Sandbox use case `AuctionTides/trends` (in `addon-sandbox/profile/usecases/`): four weeks of generated prices for five materials, the Now tab's Buy / Cheap but wait / Sell sections, the chart and the Pattern/Chart toggle.
 - Sandbox use case `AuctionTides/sections`: folding sections (click, right-click for all), column sorting inside a section, and the "prices are too old" line.
+- Sandbox use case `AuctionTides/ah-price`: the Bid column before a scan ("no scan"), after a quick scan (undercut in red, cheapest in green), the row tooltip, an old price's age, scrolling, and `/tides ahprice off`.
 - Sandbox use case `AuctionTides/deposit-totals`: the deposit line before and after a visit to the AH (learned rate and minimum), the two total lines under the Auctions tab (money on the way, what's still up) and how a sale moves an auction from one to the other.

@@ -21,6 +21,7 @@ local DB_DEFAULTS = {
         includeUnlearned = false, -- also track crafts of recipes the character hasn't learned yet
         tooltip = true,
         depositTip = true,     -- a line on item tooltips with the AH deposit (12h / 24h / 48h)
+        ahPrice = true,        -- Auctions tab: the Bid column shows the AH's cheapest price for each of your auctions
         autoOpen = false,      -- open the window on the Now tab when the AH opens (and close it with the AH); else the button under the AH
         progressChat = "milestones",
         tab = "now",
@@ -388,6 +389,8 @@ SlashCmdList.AUCTIONTIDES = function(input)
         ns.Fire("DATA")
     elseif cmd == "tooltip" then
         Toggle("tooltip", "Tooltip timing lines", rest:lower())
+    elseif cmd == "ahprice" then
+        Toggle("ahPrice", "AH price in the Auctions tab's Bid column", rest:lower())
     elseif cmd == "deposit" or cmd == "deposits" then
         if rest ~= "" then Toggle("depositTip", "Deposit line on tooltips", rest:lower()) else ns.PrintDeposits() end
     elseif cmd == "autoopen" then
@@ -457,6 +460,7 @@ SlashCmdList.AUCTIONTIDES = function(input)
         print("  /tides remind [on|off] - at the AH, say in chat what you have that's worth selling now")
         print("  /tides tooltip [on|off], /tides progress <milestones|all|off>")
         print("  /tides deposit [on|off] - the AH deposit line on tooltips, and the rates it uses")
+        print("  /tides ahprice [on|off] - the Auctions tab's Bid column shows the AH price of your auctions (undercut or not)")
         print("  /tides stats, /tides debug, /tides reset confirm, /tides forget")
         print("  /tides log [n], /tides log level <debug|info|warn|error>, /tides log echo [on|off], /tides log clear")
     end

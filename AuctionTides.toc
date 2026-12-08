@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Auction Tides
 ## Notes: Records AH prices over time and shows the best day and hour to buy your reagents and sell your crafts. /tides
-## Version: 0.8.2
+## Version: 0.9.0
 ## SavedVariables: AuctionTidesDB, AuctionTidesLog
 ## SavedVariablesPerCharacter: AuctionTidesCharDB
 
@@ -21,5 +21,6 @@ Inventory.lua
 Tooltip.lua
 Deposit.lua
 MyAuctions.lua
+AHPrice.lua
 Sort.lua
 UI.lua
