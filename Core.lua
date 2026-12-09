@@ -355,6 +355,8 @@ SlashCmdList.AUCTIONTIDES = function(input)
         ns.ShowTab(cmd)
     elseif cmd == "scan" then
         ns.StartQuickScan(true)
+    elseif cmd == "auctions" or cmd == "mine" then
+        ns.StartAuctionsScan(true)
     elseif cmd == "full" then
         ns.StartFullScan(true)
     elseif cmd == "best" then
@@ -449,6 +451,7 @@ SlashCmdList.AUCTIONTIDES = function(input)
         print("  /tides sell - what in your bags and bank to sell now, or when")
         print("  /tides item <link> - an item's best times to buy and sell")
         print("  /tides scan - quick scan of tracked items (AH open, no cooldown)")
+        print("  /tides auctions - quick scan of just the items you have up: who undercuts you (AH open)")
         print("  /tides full - full AH scan (AH open, once per 15 min)")
         print("  /tides watch|unwatch <link> - track any item by hand; /tides ignore|unignore <link>")
         print("  /tides onopen ask|auto|off - when the AH opens: ask whether to scan (default), scan right away, or not")

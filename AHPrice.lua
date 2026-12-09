@@ -271,6 +271,147 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
 end
 
 ---------------------------------------------------------------------------
+-- Scan your auctions: a quick scan of just the items you have up, to refresh the Bid column right now.
+-- /tides auctions, or other addons' buttons through AuctionTidesAPI (VendorPrinter's AH panel: "Scan auctions").
+-- Blizzard only knows your auctions after asking the server (the Auctions tab asks when you open it), so if nobody
+-- has asked since the AH opened we ask first and wait for the answer, falling back to the remembered list.
+---------------------------------------------------------------------------
+local OWNED_WAIT = 3
+local ownedFresh = false   -- the owned list has arrived since the AH opened
+local asking = nil         -- token while we wait for our owned-auctions request
+
+local function CurrentAuctionItems()
+    local seen, items = {}, {}
+    for i = 1, (C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetNumOwnedAuctions() or 0) do
+        local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
+        local id = a and not IsSold(a) and a.itemKey and a.itemKey.itemID
+        if id and not seen[id] then seen[id] = true; items[#items + 1] = id end
+    end
+    return items
+end
+
+local function RememberedItems()
+    local items = {}
+    for id in pairs(ns.Realm().listed or {}) do items[#items + 1] = id end
+    table.sort(items)
+    return items
+end
+
+-- After the scan: one chat line on where you stand, auction by auction (the same verdict as the Bid column).
+local function Summary(stopped)
+    if stopped then return end
+    local under, top, none, names, more = 0, 0, 0, {}, false
+    for i = 1, (C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetNumOwnedAuctions() or 0) do
+        local auction = C_AuctionHouse.GetOwnedAuctionInfo(i)
+        local info = Info(auction)
+        if info then
+            if info.state == "undercut" then
+                under = under + 1
+                local name = auction.itemLink or ns.ItemLink(info.itemID) or ns.ItemName(info.itemID) or ("item " .. info.itemID)
+                if not tContains(names, name) then
+                    if #names < 5 then names[#names + 1] = name else more = true end
+                end
+            elseif info.state == "tied" or info.state == "cheapest" then top = top + 1
+            else none = none + 1 end
+        end
+    end
+    log.info("Your auctions after the scan: %d undercut, %d cheapest or tied, %d without a price", under, top, none)
+    if under > 0 then
+        ns.Print("Your auctions: |cffff5555%d undercut|r (%s%s), %d cheapest. Red rows on the Auctions tab.", under,
+            table.concat(names, ", "), more and ", ..." or "", top)
+    elseif top > 0 then
+        ns.Print("Your auctions: |cff55ff55none undercut|r, %d cheapest or tied.", top)
+    end
+    dirty = true
+end
+
+local function ScanItems(items, source)
+    asking = nil
+    if not ns.ahOpen then return log.info("Auctions scan dropped: the AH closed while asking for your auctions") end
+    if ns.IsScanning() then
+        log.info("Auctions scan dropped: another scan started while asking for your auctions (it covers them)")
+        return ns.Fire("STATE")
+    end
+    log.info("Auctions scan: %d item(s) from %s", #items, source)
+    if #items == 0 then
+        ns.Print("You have no auctions up: nothing to scan.")
+        ns.Fire("STATE")
+        return
+    end
+    ns.StartQuickScan(true, items, "your auctions", Summary)
+end
+
+function ns.IsAuctionsScanning() return asking ~= nil or ns.QuickScanWhat() == "your auctions" end
+
+function ns.StartAuctionsScan(manual)
+    if asking then
+        asking = nil
+        log.info("Auctions scan stopped by you while asking for your auctions")
+        ns.Print("Auctions scan stopped.")
+        return ns.Fire("STATE")
+    end
+    local running = ns.QuickScanWhat()
+    if running == "your auctions" then return ns.StopQuickScan("stopped by you") end   -- clicking again stops it
+    local function refuse(reason, chat)
+        log.info("Auctions scan not started: %s", reason)
+        if manual and chat then ns.Print(chat) end
+    end
+    if not ns.ahOpen then return refuse("AH closed", "Open the Auction House first.") end
+    if ns.IsFullScanning() then return refuse("full scan running", "A full scan is running: it covers your auctions too.") end
+    if running then return refuse("quick scan running", "A quick scan is running: it covers your auctions too.") end
+    if not (C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo) then
+        return ScanItems(RememberedItems(), "the remembered list (this client can't list your auctions)")
+    end
+    if ownedFresh or not C_AuctionHouse.QueryOwnedAuctions then
+        RememberListed()
+        return ScanItems(CurrentAuctionItems(), ownedFresh and "the Auctions tab" or "the client's list (no query API)")
+    end
+    -- Nobody asked for your auctions since the AH opened: ask, then scan what comes back.
+    local token = {}
+    asking = token
+    log.info("Auctions scan: asking the server for your auctions first")
+    C_AuctionHouse.QueryOwnedAuctions({})
+    ns.After(OWNED_WAIT, "OwnedWait", function()
+        if asking ~= token then return end
+        log.warn("Auctions scan: no answer about your auctions within %ds, using the remembered list", OWNED_WAIT)
+        ScanItems(RememberedItems(), "the remembered list (no answer)")
+    end)
+    ns.Fire("STATE")
+end
+
+ns.On("OWNED_AUCTIONS_UPDATED", function()
+    ownedFresh = true
+    if asking then
+        RememberListed()
+        ScanItems(CurrentAuctionItems(), "the server's answer")
+    end
+end)
+ns.On("AUCTION_HOUSE_CLOSED", function()
+    ownedFresh = false
+    if asking then asking = nil; log.info("Auctions scan dropped: AH closed while asking for your auctions") end
+end)
+
+-- For other addons' buttons (VendorPrinter's AH panel). Versioned so callers can check what they get.
+AuctionTidesAPI = AuctionTidesAPI or {}
+AuctionTidesAPI.version = 1
+function AuctionTidesAPI.ScanMyAuctions()
+    log.info("Auctions scan requested by another addon")
+    ns.SafeCall("ScanMyAuctions", ns.StartAuctionsScan, true)
+end
+-- Button text, whether it can be clicked, and a tooltip line.
+function AuctionTidesAPI.MyAuctionsScanState()
+    if asking then return "Stop (asking)", true, "Asking the server for your auctions. Click to stop." end
+    if ns.QuickScanWhat() == "your auctions" then
+        local done, total = ns.QuickScanProgress()
+        return ("Stop %d/%d"):format(done, total), true, "Scanning the items you have up. Click to stop."
+    end
+    local tip = "Quick-scans just the items you have up (a few seconds, no cooldown), so the Auctions tab's AH Price column shows who undercuts you right now."
+    if not ns.ahOpen then return "Scan auctions", false, tip end
+    if ns.IsScanning() then return "Scan auctions", false, "Another Auction Tides scan is running: it covers your auctions too." end
+    return "Scan auctions", true, tip
+end
+
+---------------------------------------------------------------------------
 -- Setup
 ---------------------------------------------------------------------------
 local function Hook()
