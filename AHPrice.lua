@@ -1,8 +1,13 @@
 -- AHPrice: on the AH's Auctions tab, the Bid column (hardly anyone bids) shows instead what the same quantity costs at
--- the AH's cheapest price, from the newest scan, so you can see at a glance whether you've been undercut:
+-- the AH's cheapest price, so you can see at a glance whether you've been undercut:
 --   red    someone sells it for less than you
---   green  you're the cheapest (or tied: the scan's cheapest is often your own auction)
+--   green  you're the cheapest (or tied)
 --   gray   no price yet, or nothing was listed when the scan ran (it ran before you posted)
+-- The price comes from a live search of the item when there is one newer than the last full scan (AuctionsScan.lua:
+-- "Scan auctions", /tides auctions, or you clicking the item in the AH). Those know which listings are yours, so the
+-- column shows the cheapest price from someone else ("only yours" when nobody else sells it). Otherwise it's the newest
+-- scan sample, whose cheapest can be your own auction. Quick scans and browsing don't beat a live search: the browse
+-- list's cheapest price can lag behind (WoW Forever showed your own old price while someone was already cheaper).
 -- A price older than FRESH_HOURS gets its age after it ("~5h"): scan again to be sure. Hovering the row explains it.
 -- The header reads "AH Price". Auctions someone has bid on keep Blizzard's bid (that's money); sold ones keep theirs.
 --
@@ -39,6 +44,8 @@ end
 
 local function IsSold(a) return a.status == (Enum and Enum.AuctionStatus and Enum.AuctionStatus.Sold or 1) end
 
+function ns.IsSoldAuction(a) return IsSold(a) end
+
 local function RememberListed()
     if not (C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo) then return end
     local realm = ns.Realm()
@@ -62,6 +69,8 @@ local function RememberListed()
             added, dropped, ns.CountKeys(listed))
     end
 end
+
+ns.RememberListed = function() return RememberListed() end
 
 ---------------------------------------------------------------------------
 -- The AH price
@@ -88,6 +97,12 @@ local function Market(itemID)
     return s.p[n], math.min(seenAt, time()), s.q[n]
 end
 
+local function State(unit, yours)
+    if yours and unit < yours - 0.5 then return "undercut" end
+    if yours and unit <= yours + 0.5 then return "tied" end
+    return "cheapest"
+end
+
 -- What a row shows, or nil to leave Blizzard's cell alone.
 local function Info(d)
     if type(d) ~= "table" or IsSold(d) or d.bidder then return nil end
@@ -95,6 +110,22 @@ local function Info(d)
     if not itemID then return nil end
     local quantity = math.max(1, d.quantity or 1)
     local info = { itemID = itemID, quantity = quantity, yours = d.buyoutAmount and d.buyoutAmount / quantity }
+    local live = ns.LivePrice and ns.LivePrice(itemID)
+    if live then
+        -- A live search: the cheapest listing that isn't yours.
+        info.live, info.age = true, time() - live.t
+        info.stale = info.age > (ns.FRESH_HOURS or 2) * 3600
+        local age = info.stale and ("  " .. DIM .. "~" .. AgeText(info.age):gsub(" ", "") .. "|r") or ""
+        if live.other == 0 then
+            info.state, info.unit = "alone", nil
+            info.text = GREEN .. "only yours|r" .. age
+            return info
+        end
+        info.unit, info.listedQty = live.other, live.otherQty
+        info.state = State(live.other, info.yours)
+        info.text = (info.state == "undercut" and RED or GREEN) .. ns.Money(live.other * quantity) .. "|r" .. age
+        return info
+    end
     local unit, seenAt, listedQty = Market(itemID)
     if not unit then
         info.text, info.state = GRAY .. "no scan|r", "none"
@@ -107,13 +138,14 @@ local function Info(d)
         info.text, info.state = GRAY .. "none listed|r" .. age, "unlisted"
         return info
     end
-    if info.yours and unit < info.yours - 0.5 then info.state = "undercut"
-    elseif info.yours and unit <= info.yours + 0.5 then info.state = "tied"
-    else info.state = "cheapest" end
+    info.state = State(unit, info.yours)
     local color = info.state == "undercut" and RED or GREEN
     info.text = color .. ns.Money(unit * quantity) .. "|r" .. age
     return info
 end
+
+ns.AHPriceInfo = function(d) return Info(d) end
+function ns.RefreshAHPrice() dirty = true end
 
 ---------------------------------------------------------------------------
 -- The Bid column
@@ -243,6 +275,22 @@ local function AddTooltip(tooltip, data)
     local head = "|cff4fc3f7Auction Tides|r "
     if info.state == "none" then
         tooltip:AddLine(head .. "no AH price yet: scan the AH (/tides scan)", 0.8, 0.8, 0.8, true)
+    elseif info.state == "alone" then
+        tooltip:AddLine(head .. ("nobody else sells it (live search %s ago): you're the only seller"):format(AgeText(info.age)), 0.35, 1, 0.35, true)
+    elseif info.live then
+        tooltip:AddLine(head .. ("cheapest from someone else: %s each (live search %s ago)"):format(ns.Money(info.unit), AgeText(info.age)), 1, 1, 1)
+        if info.quantity > 1 then
+            tooltip:AddLine(("  %d of them at that price: %s"):format(info.quantity, ns.Money(info.unit * info.quantity)), 0.8, 0.8, 0.8)
+        end
+        if info.yours then
+            if info.state == "undercut" then
+                tooltip:AddLine(("  Undercut: you ask %s each, %s more"):format(ns.Money(info.yours), ns.Money(info.yours - info.unit)), 1, 0.35, 0.35)
+            elseif info.state == "tied" then
+                tooltip:AddLine(("  Tied: you both ask %s each"):format(ns.Money(info.yours)), 0.35, 1, 0.35)
+            else
+                tooltip:AddLine(("  You're the cheapest: you ask %s each, %s less"):format(ns.Money(info.yours), ns.Money(info.unit - info.yours)), 0.35, 1, 0.35)
+            end
+        end
     elseif info.state == "unlisted" then
         tooltip:AddLine(head .. ("nobody was selling it at the scan %s ago (before you posted?)"):format(AgeText(info.age)), 0.8, 0.8, 0.8, true)
     else
@@ -260,7 +308,7 @@ local function AddTooltip(tooltip, data)
             end
         end
     end
-    if info.stale then tooltip:AddLine("  That price is old: scan again to be sure", 0.6, 0.6, 0.6) end
+    if info.stale then tooltip:AddLine("  That price is old: scan again to be sure (/tides auctions)", 0.6, 0.6, 0.6) end
     tooltip:Show()
 end
 
@@ -268,147 +316,6 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
         if tooltip == GameTooltip then ns.SafeCall("AHPriceTooltip", AddTooltip, tooltip, data) end
     end)
-end
-
----------------------------------------------------------------------------
--- Scan your auctions: a quick scan of just the items you have up, to refresh the Bid column right now.
--- /tides auctions, or other addons' buttons through AuctionTidesAPI (VendorPrinter's AH panel: "Scan auctions").
--- Blizzard only knows your auctions after asking the server (the Auctions tab asks when you open it), so if nobody
--- has asked since the AH opened we ask first and wait for the answer, falling back to the remembered list.
----------------------------------------------------------------------------
-local OWNED_WAIT = 3
-local ownedFresh = false   -- the owned list has arrived since the AH opened
-local asking = nil         -- token while we wait for our owned-auctions request
-
-local function CurrentAuctionItems()
-    local seen, items = {}, {}
-    for i = 1, (C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetNumOwnedAuctions() or 0) do
-        local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
-        local id = a and not IsSold(a) and a.itemKey and a.itemKey.itemID
-        if id and not seen[id] then seen[id] = true; items[#items + 1] = id end
-    end
-    return items
-end
-
-local function RememberedItems()
-    local items = {}
-    for id in pairs(ns.Realm().listed or {}) do items[#items + 1] = id end
-    table.sort(items)
-    return items
-end
-
--- After the scan: one chat line on where you stand, auction by auction (the same verdict as the Bid column).
-local function Summary(stopped)
-    if stopped then return end
-    local under, top, none, names, more = 0, 0, 0, {}, false
-    for i = 1, (C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetNumOwnedAuctions() or 0) do
-        local auction = C_AuctionHouse.GetOwnedAuctionInfo(i)
-        local info = Info(auction)
-        if info then
-            if info.state == "undercut" then
-                under = under + 1
-                local name = auction.itemLink or ns.ItemLink(info.itemID) or ns.ItemName(info.itemID) or ("item " .. info.itemID)
-                if not tContains(names, name) then
-                    if #names < 5 then names[#names + 1] = name else more = true end
-                end
-            elseif info.state == "tied" or info.state == "cheapest" then top = top + 1
-            else none = none + 1 end
-        end
-    end
-    log.info("Your auctions after the scan: %d undercut, %d cheapest or tied, %d without a price", under, top, none)
-    if under > 0 then
-        ns.Print("Your auctions: |cffff5555%d undercut|r (%s%s), %d cheapest. Red rows on the Auctions tab.", under,
-            table.concat(names, ", "), more and ", ..." or "", top)
-    elseif top > 0 then
-        ns.Print("Your auctions: |cff55ff55none undercut|r, %d cheapest or tied.", top)
-    end
-    dirty = true
-end
-
-local function ScanItems(items, source)
-    asking = nil
-    if not ns.ahOpen then return log.info("Auctions scan dropped: the AH closed while asking for your auctions") end
-    if ns.IsScanning() then
-        log.info("Auctions scan dropped: another scan started while asking for your auctions (it covers them)")
-        return ns.Fire("STATE")
-    end
-    log.info("Auctions scan: %d item(s) from %s", #items, source)
-    if #items == 0 then
-        ns.Print("You have no auctions up: nothing to scan.")
-        ns.Fire("STATE")
-        return
-    end
-    ns.StartQuickScan(true, items, "your auctions", Summary)
-end
-
-function ns.IsAuctionsScanning() return asking ~= nil or ns.QuickScanWhat() == "your auctions" end
-
-function ns.StartAuctionsScan(manual)
-    if asking then
-        asking = nil
-        log.info("Auctions scan stopped by you while asking for your auctions")
-        ns.Print("Auctions scan stopped.")
-        return ns.Fire("STATE")
-    end
-    local running = ns.QuickScanWhat()
-    if running == "your auctions" then return ns.StopQuickScan("stopped by you") end   -- clicking again stops it
-    local function refuse(reason, chat)
-        log.info("Auctions scan not started: %s", reason)
-        if manual and chat then ns.Print(chat) end
-    end
-    if not ns.ahOpen then return refuse("AH closed", "Open the Auction House first.") end
-    if ns.IsFullScanning() then return refuse("full scan running", "A full scan is running: it covers your auctions too.") end
-    if running then return refuse("quick scan running", "A quick scan is running: it covers your auctions too.") end
-    if not (C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo) then
-        return ScanItems(RememberedItems(), "the remembered list (this client can't list your auctions)")
-    end
-    if ownedFresh or not C_AuctionHouse.QueryOwnedAuctions then
-        RememberListed()
-        return ScanItems(CurrentAuctionItems(), ownedFresh and "the Auctions tab" or "the client's list (no query API)")
-    end
-    -- Nobody asked for your auctions since the AH opened: ask, then scan what comes back.
-    local token = {}
-    asking = token
-    log.info("Auctions scan: asking the server for your auctions first")
-    C_AuctionHouse.QueryOwnedAuctions({})
-    ns.After(OWNED_WAIT, "OwnedWait", function()
-        if asking ~= token then return end
-        log.warn("Auctions scan: no answer about your auctions within %ds, using the remembered list", OWNED_WAIT)
-        ScanItems(RememberedItems(), "the remembered list (no answer)")
-    end)
-    ns.Fire("STATE")
-end
-
-ns.On("OWNED_AUCTIONS_UPDATED", function()
-    ownedFresh = true
-    if asking then
-        RememberListed()
-        ScanItems(CurrentAuctionItems(), "the server's answer")
-    end
-end)
-ns.On("AUCTION_HOUSE_CLOSED", function()
-    ownedFresh = false
-    if asking then asking = nil; log.info("Auctions scan dropped: AH closed while asking for your auctions") end
-end)
-
--- For other addons' buttons (VendorPrinter's AH panel). Versioned so callers can check what they get.
-AuctionTidesAPI = AuctionTidesAPI or {}
-AuctionTidesAPI.version = 1
-function AuctionTidesAPI.ScanMyAuctions()
-    log.info("Auctions scan requested by another addon")
-    ns.SafeCall("ScanMyAuctions", ns.StartAuctionsScan, true)
-end
--- Button text, whether it can be clicked, and a tooltip line.
-function AuctionTidesAPI.MyAuctionsScanState()
-    if asking then return "Stop (asking)", true, "Asking the server for your auctions. Click to stop." end
-    if ns.QuickScanWhat() == "your auctions" then
-        local done, total = ns.QuickScanProgress()
-        return ("Stop %d/%d"):format(done, total), true, "Scanning the items you have up. Click to stop."
-    end
-    local tip = "Quick-scans just the items you have up (a few seconds, no cooldown), so the Auctions tab's AH Price column shows who undercuts you right now."
-    if not ns.ahOpen then return "Scan auctions", false, tip end
-    if ns.IsScanning() then return "Scan auctions", false, "Another Auction Tides scan is running: it covers your auctions too." end
-    return "Scan auctions", true, tip
 end
 
 ---------------------------------------------------------------------------

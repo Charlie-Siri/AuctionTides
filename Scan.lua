@@ -30,20 +30,14 @@ local lastForeign = 0      -- GetTime() of the last AH search result that wasn't
 function ns.FullCooldown() return math.max(0, FULL_THROTTLE - (time() - (ns.db.fullRequested or 0))) end
 function ns.IsScanning() return replicate ~= nil or quick ~= nil end
 function ns.IsFullScanning() return replicate ~= nil end
--- The running quick scan's label (what), "" for a scan of every tracked item, nil when none runs.
-function ns.QuickScanWhat() return quick and (quick.what or "") end
-function ns.QuickScanProgress()
-    if not quick then return nil end
-    return math.min((quick.batch - 1) * BATCH_SIZE, #quick.items), #quick.items
-end
+function ns.IsQuickScanning() return quick ~= nil end
 
 function ns.ScanStatus()
     if replicate == "waiting" then return "Full scan: waiting for the server" end
     if replicate then return "Reading full scan" end
     if quick then
         if quick.waiting then return "Quick scan: waiting for other AH searches" end
-        return ("Quick scan%s %d/%d"):format(quick.what and (" (" .. quick.what .. ")") or "",
-            math.min((quick.batch - 1) * BATCH_SIZE, #quick.items), #quick.items)
+        return ("Quick scan %d/%d"):format(math.min((quick.batch - 1) * BATCH_SIZE, #quick.items), #quick.items)
     end
     return nil
 end
@@ -184,26 +178,22 @@ local function FinishQuick(stopped, reason)
     if not q then return end
     quick = nil
     local seconds = GetTime() - q.started
-    log.info("Quick scan%s %s%s after %.1fs: %d items in %d batches, %d listed, %d not listed, %d batch timeouts, %d foreign result sets ignored, %d batches resent after overlapping another request, %.1fs waiting for other searches",
-        q.what and (" of " .. q.what) or "", stopped and "stopped" or "finished", reason and (" (" .. reason .. ")") or "", seconds, #q.items, #q.batches,
+    log.info("Quick scan %s%s after %.1fs: %d items in %d batches, %d listed, %d not listed, %d batch timeouts, %d foreign result sets ignored, %d batches resent after overlapping another request, %.1fs waiting for other searches",
+        stopped and "stopped" or "finished", reason and (" (" .. reason .. ")") or "", seconds, #q.items, #q.batches,
         q.listed, q.unlisted, q.timeouts, q.foreign, q.overlaps, q.waited)
     if stopped then
         ns.Progress.Finish("Quick scan stopped" .. (reason and (" (" .. reason .. ")") or ""))
         if q.manual then ns.Print("Quick scan stopped%s.", reason and (" (" .. reason .. ")") or "") end
     else
         ns.Progress.Finish(("Quick scan done in %s"):format(ns.Progress.FormatDuration(seconds)))
-        ns.Print("Quick scan%s done in %s: %d items, %d listed.", q.what and (" of " .. q.what) or "",
-            ns.Progress.FormatDuration(seconds), #q.items, q.listed)
+        ns.Print("Quick scan done in %s: %d items, %d listed.", ns.Progress.FormatDuration(seconds), #q.items, q.listed)
         if q.timeouts > 0 then
             ns.Print("|cffffb040Warning:|r %d batch(es) got no answer; those items have no sample this time. /tides log has details.", q.timeouts)
         end
     end
     if q.listed + q.unlisted > 0 then ns.RecordScan("quick", q.listed + q.unlisted, q.listed) end
-    if q.onDone then ns.SafeCall("QuickScanDone", q.onDone, stopped, q) end
     ns.Fire("STATE")
 end
-
-function ns.StopQuickScan(reason) if quick then FinishQuick(true, reason) end end
 
 local function FinishBatch(timedOut)
     local q = quick
@@ -292,9 +282,7 @@ SendBatch = function(isRetry)
     end)
 end
 
--- items/what/onDone are optional: scan just these items (e.g. your auctions, AHPrice.lua), name them in chat
--- ("Quick scan of your auctions..."), and call onDone(stopped, scan) at the end. Without them: every tracked item.
-function ns.StartQuickScan(manual, items, what, onDone)
+function ns.StartQuickScan(manual)
     local function refuse(reason, chat)
         log.info("Quick scan not started (%s): %s", manual and "manual" or "auto", reason)
         if manual and chat then ns.Print(chat) end
@@ -309,24 +297,21 @@ function ns.StartQuickScan(manual, items, what, onDone)
     end
     if not ns.ahOpen then return refuse("AH closed", "Open the Auction House first.") end
     if replicate then return refuse("full scan " .. replicate, "A full scan is running; it covers every item.") end
-    items = items or ns.ScanList()
+    local items = ns.ScanList()
     if #items == 0 then
-        if what then return refuse("no items given (" .. what .. ")", ("Nothing to scan: no %s."):format(what)) end
         return refuse("nothing tracked yet",
             "Nothing to scan yet: open your profession windows (or /tides full once) so I know which items to follow.")
     end
     quick = { items = items, batches = {}, batch = 1, retries = 0, started = GetTime(), manual = manual,
-        what = what, onDone = onDone,
         listed = 0, unlisted = 0, timeouts = 0, foreign = 0, overlaps = 0, waited = 0 }
     for i = 1, #items, BATCH_SIZE do
         local batch = {}
         for j = i, math.min(i + BATCH_SIZE - 1, #items) do batch[#batch + 1] = items[j] end
         quick.batches[#quick.batches + 1] = batch
     end
-    log.info("Quick scan started (%s%s): %d items in %d batches", manual and "manual" or "auto",
-        what and (", " .. what) or "", #items, #quick.batches)
-    ns.Print("Quick scan of %d %s...", #items, what and ("items (" .. what .. ")") or "items")
-    ns.Progress.Start(what and ("Quick scan: " .. what) or "Quick scan")
+    log.info("Quick scan started (%s): %d items in %d batches", manual and "manual" or "auto", #items, #quick.batches)
+    ns.Print("Quick scan of %d items...", #items)
+    ns.Progress.Start("Quick scan")
     ns.Progress.Phase("prices", #items)
     SendBatch(false)
     ns.Fire("STATE")
@@ -464,7 +449,7 @@ local openToken
 local function NewestScanAge()
     local scans = ns.Realm().scans
     for i = #scans, math.max(1, #scans - 20), -1 do
-        if scans[i][2] ~= "browse" then return time() - scans[i][1] end
+        if scans[i][2] == "full" or scans[i][2] == "quick" then return time() - scans[i][1] end
     end
     return nil
 end
