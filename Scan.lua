@@ -178,7 +178,7 @@ local function FinishQuick(stopped, reason)
     if not q then return end
     quick = nil
     local seconds = GetTime() - q.started
-    log.info("Quick scan %s%s after %.1fs: %d items in %d batches, %d listed, %d not listed, %d batch timeouts, %d foreign result sets ignored, %d batches resent after overlapping another request, %.1fs waiting for other searches",
+    log.info("Quick scan %s%s after %.1fs: %d items in %d batches, %d in the results, %d not (no sample), %d batch timeouts, %d foreign result sets ignored, %d batches resent after overlapping another request, %.1fs waiting for other searches",
         stopped and "stopped" or "finished", reason and (" (" .. reason .. ")") or "", seconds, #q.items, #q.batches,
         q.listed, q.unlisted, q.timeouts, q.foreign, q.overlaps, q.waited)
     if stopped then
@@ -186,12 +186,12 @@ local function FinishQuick(stopped, reason)
         if q.manual then ns.Print("Quick scan stopped%s.", reason and (" (" .. reason .. ")") or "") end
     else
         ns.Progress.Finish(("Quick scan done in %s"):format(ns.Progress.FormatDuration(seconds)))
-        ns.Print("Quick scan done in %s: %d items, %d listed.", ns.Progress.FormatDuration(seconds), #q.items, q.listed)
+        ns.Print("Quick scan done in %s: %d items, %d found.", ns.Progress.FormatDuration(seconds), #q.items, q.listed)
         if q.timeouts > 0 then
             ns.Print("|cffffb040Warning:|r %d batch(es) got no answer; those items have no sample this time. /tides log has details.", q.timeouts)
         end
     end
-    if q.listed + q.unlisted > 0 then ns.RecordScan("quick", q.listed + q.unlisted, q.listed) end
+    if q.listed > 0 then ns.RecordScan("quick", q.listed, q.listed) end
     ns.Fire("STATE")
 end
 
@@ -215,13 +215,15 @@ local function FinishBatch(timedOut)
                 ns.Record(itemID, r.min, r.qty, nil, hour)
                 listed = listed + 1
             else
-                ns.Record(itemID, 0, 0, nil, hour)
+                -- Not in the results doesn't mean not listed: on WoW Forever the batch search leaves out many listed
+                -- items (VendorPrinter's on 2026-12-10 missed 490 of 778 a full scan had just priced). Recording
+                -- "not listed" would fake a "nobody's selling" signal, so these get no sample this time.
                 unlisted = unlisted + 1
             end
         end
     end
     q.listed, q.unlisted = q.listed + listed, q.unlisted + unlisted
-    log.info("Quick batch %d/%d: %d items, %d listed, %d not listed in %.2fs (%d pages)", q.batch, #q.batches, #batch,
+    log.info("Quick batch %d/%d: %d items, %d in the results, %d not (no sample) in %.2fs (%d pages)", q.batch, #q.batches, #batch,
         listed, unlisted, GetTime() - q.sentAt, q.pages)
     ns.Progress.Update(math.min(q.batch * BATCH_SIZE, #q.items), #q.items)
     if q.batch < #q.batches then
