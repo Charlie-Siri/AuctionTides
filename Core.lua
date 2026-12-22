@@ -10,12 +10,14 @@ local DB_DEFAULTS = {
     tracked = {},       -- [itemID] = { craft = time(), reagent = time() }: last time any character's recipes used it
     watch = {},         -- [itemID] = true: added by hand with /tides watch
     ignore = {},        -- [itemID] = true: never recorded or shown
+    herbBased = {},     -- [itemID] = true: crafts that use herbs, directly or through another craft (MarketShift.lua)
     fullRequested = 0,  -- time() of the last full AH scan seen (ours or another addon's): 15 min server throttle
     settings = {
         scanOnOpen = "ask",    -- when the AH opens: "ask" (prompt: full / quick / not now), "auto" (scan right away), "off"
         autoScan = true,       -- auto mode: quick scan of tracked items if the newest scan is over 45 minutes old
         autoFull = true,       -- auto mode: full scan if it's off cooldown and no other addon started one
         retentionDays = 120,   -- samples older than this are dropped
+        ignoreOldHerbPrices = true, -- leave out herb-based items' prices from before the herb change of 18 Dec 2026
         buyThreshold = 0.07,   -- "buy now" when the price is at least this far below typical
         sellThreshold = 0.07,  -- "sell now" when at least this far above typical
         includeUnlearned = false, -- also track crafts of recipes the character hasn't learned yet
@@ -428,6 +430,10 @@ SlashCmdList.AUCTIONTIDES = function(input)
             ns.Print("Chat progress is %s. Use /tides progress milestones|all|off (the on-screen bar always shows).",
                 ns.db.settings.progressChat)
         end
+    elseif cmd == "shift" then
+        local mode = rest:lower()
+        if mode == "on" or mode == "off" then ns.SetShift(mode == "on") end
+        ns.PrintShift()
     elseif cmd == "stats" then
         ns.PrintStats()
     elseif cmd == "debug" then
@@ -459,6 +465,7 @@ SlashCmdList.AUCTIONTIDES = function(input)
         print("  /tides unlearned [on|off] - also track crafts of recipes you haven't learned")
         print("  /tides threshold <buy%> [sell%] - how far from typical counts as a deal (default 7)")
         print("  /tides retention <days> - how much history to keep (default 120)")
+        print("  /tides shift [on|off] - ignore herb-based items' prices from before the herb change of 18 Dec (default on)")
         print("  /tides autoopen [on|off] - open the window with the AH")
         print("  /tides remind [on|off] - at the AH, say in chat what you have that's worth selling now")
         print("  /tides tooltip [on|off], /tides progress <milestones|all|off>")

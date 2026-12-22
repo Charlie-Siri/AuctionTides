@@ -940,7 +940,8 @@ local function DrawItem(id)
     elseif view == "chart" then
         lines[#lines + 1] = Gray("No trend yet: it needs prices on 4+ days spread over 5+ days in the last two weeks.")
     end
-    if a.buyCell then
+    if ns.IgnoredSamples(id) > 0 then lines[#lines + 1] = Gray(ns.SHIFT_TEXT .. ".") end
+    if a.buyCell and r.typical then
         lines[#lines + 1] = ("Best to |cff40ff40buy|r: %s %s, ~%s · %s"):format(ns.CellLabel(a.buyCell, true),
             ns.Pct(a.buyPct, true), ns.Money(r.typical * (1 + a.buyPct)), ns.NextText(a.buyCell))
         lines[#lines + 1] = ("Best to |cffffd040sell|r: %s %s, ~%s · %s"):format(ns.CellLabel(a.sellCell, true),

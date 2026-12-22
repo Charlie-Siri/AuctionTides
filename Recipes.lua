@@ -156,6 +156,7 @@ function ns.ScanRecipes()
         profName, #ids, read, added, newlyLearned, count, learned)
     if changed then
         ns.RegisterTracked()
+        ns.RefreshHerbBased()
         ns.InvalidateWatch()
         ns.Print("%s: %d recipes (%d learned). Their crafts and reagents are now tracked on the AH.", profName, count, learned)
         ns.Fire("DATA")

@@ -30,11 +30,12 @@ function GetItemInfo(id) return "Item" .. id, "|cffffffff|Hitem:" .. id .. "|h[I
 function GetItemInfoInstant(id) return id, "Trade Goods", "Herb", "", 134400, 7, 9 end
 function print() end
 local ns = {}
-for _, f in ipairs({ "Log.lua", "Core.lua", "Progress.lua", "History.lua", "Recipes.lua", "Watch.lua", "Analysis.lua" }) do
+for _, f in ipairs({ "Log.lua", "Core.lua", "Progress.lua", "History.lua", "MarketShift.lua", "Recipes.lua", "Watch.lua", "Analysis.lua" }) do
     assert(loadfile(dir .. "/" .. f))("AuctionTides", ns)
 end
 for _, f in ipairs(frames) do if f.scripts.OnEvent then f.scripts.OnEvent(f, "ADDON_LOADED", "AuctionTides") end end
 assert(ns.db, "db loaded")
+ns.db.settings.ignoreOldHerbPrices = false   -- the simulated herbs need their whole 28 days
 ns.Category = function(id) return "reagent", "Herbs" end
 ns.ItemStack = function() return 20 end
 

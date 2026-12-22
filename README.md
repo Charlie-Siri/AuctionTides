@@ -52,6 +52,7 @@ The **pattern** is the heatmap: 7 days × six 4-hour blocks (your local time). G
 ## How it works
 
 - **Samples.** Quick scans only record the items their batch search returns: WoW Forever's batch search leaves out many listed items, so a missing item gets no sample rather than a false "not listed". One per item per hour at most: the cheapest unit price, the units listed, and (full scans only) the average price of the cheapest 20 units. "Not listed" is recorded too: no supply is a selling signal. History is kept 120 days (`/tides retention`), separately per realm and faction, saved as compact strings (a few hundred KB for hundreds of items).
+- **Herb change of 18 December 2026.** A hotfix doubled the herbs per node, and herbs and everything made from them dropped to about half their price in 12 hours. For herbs, potions, elixirs, flasks and any craft that uses herbs, samples from before 18 Dec 14:00 UTC are left out of typical prices, trends, dips and patterns. They stay in the saved history: `/tides shift off` uses them again. Other items keep their full history.
 - **Taking out the trend.** Prices drift (new phases, inflation), so averaging raw prices by weekday would mostly show the trend. Each sample is compared with the item's own baseline: the geometric mean of its prices within 3.5 days either side. That window is one full week, so the weekly pattern itself cancels out of the baseline. The index is `ln(price / baseline)`.
 - **Day × time cells.** Indexes are grouped into 42 cells (day of week × 4-hour block) and the median is taken.
 - **Trend.** A price below its 2-week median is no bargain if the item keeps falling: every scan would look cheap. So each item gets a trend line through its daily prices of the last two weeks, with the weekly pattern taken out. It's a Theil-Sen line: the median slope between every pair of days, which a few odd prices can't swing. It needs prices on 4+ days spread over 5+ days. It counts as falling or rising at 3%+ a week, and only if at least 65% of the day pairs agree on the direction. "Below usual" means below the trend line plus this time of the week's usual offset. A price that just follows a falling market isn't a deal.
@@ -87,6 +88,7 @@ The **pattern** is the heatmap: 7 days × six 4-hour blocks (your local time). G
 | `/tides unlearned [on\|off]` | Also track crafts of recipes you haven't learned |
 | `/tides threshold <buy%> [sell%]` | How far from the expected price counts as "buy/sell now", and how big earlier dips/spikes must be to count (default 7) |
 | `/tides retention <days>` | History length (default 120, minimum 14) |
+| `/tides shift [on\|off]` | Ignore herb-based items' prices from before the herb change of 18 Dec 2026 (on) |
 | `/tides deposit [on\|off]` | The deposit line on tooltips; without on/off, the rates it uses |
 | `/tides ahprice [on\|off]` | The Auctions tab's Bid column shows the AH price of your auctions, red when undercut |
 | `/tides tooltip [on\|off]`, `progress <milestones\|all\|off>` | Tooltip lines; chat progress during scans |

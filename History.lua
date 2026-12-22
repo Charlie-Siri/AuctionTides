@@ -43,8 +43,8 @@ local function Encode(s, oldest)
     return #parts > 0 and table.concat(parts, ";") or nil, #parts
 end
 
--- Decoded samples of an item, or nil if it has none.
-function ns.Series(itemID)
+-- Every saved sample of an item, or nil if it has none.
+local function AllSamples(itemID)
     local s = cache[itemID]
     if s then return s end
     local text = ns.Realm().series[itemID]
@@ -54,13 +54,43 @@ function ns.Series(itemID)
     return s
 end
 
+local views = {}       -- [itemID] = copy of the samples that count, for items with a cutoff (MarketShift.lua)
+
+-- An item's samples, or nil if it has none. Read only: for some items this is a copy without the outdated ones.
+function ns.Series(itemID)
+    local s = AllSamples(itemID)
+    local from = s and ns.ShiftHour(itemID)
+    if not from or not s.h[1] or s.h[1] >= from then return s end
+    local v = views[itemID]
+    if v then return v end
+    v = { h = {}, p = {}, q = {}, d = {} }
+    for i = 1, #s.h do
+        if s.h[i] >= from then
+            local n = #v.h + 1
+            v.h[n], v.p[n], v.q[n], v.d[n] = s.h[i], s.p[i], s.q[i], s.d[i]
+        end
+    end
+    views[itemID] = v
+    return v
+end
+
+function ns.IgnoredSamples(itemID)
+    local s = AllSamples(itemID)
+    return s and #s.h - #ns.Series(itemID).h or 0
+end
+
+function ns.ForgetViews()
+    wipe(views)
+    ns.dataVersion = ns.dataVersion + 1
+end
+
 -- Record one observation. Several in the same hour keep the newest (and an earlier depth price if the new one has none).
 function ns.Record(itemID, minPrice, qty, depth, hour)
     hour = hour or ns.HourNow()
     minPrice = minPrice and math.floor(minPrice + 0.5) or 0
     depth = depth and math.floor(depth + 0.5) or 0
     qty = qty or 0
-    local s = ns.Series(itemID)
+    local s = AllSamples(itemID)
     if not s then
         s = { h = {}, p = {}, q = {}, d = {} }
         cache[itemID] = s
@@ -86,6 +116,7 @@ function ns.Record(itemID, minPrice, qty, depth, hour)
         log.debug("Sample for %s at hour %d is older than the newest (%d): inserted in order", ns.ItemLabel(itemID), hour, s.h[#s.h])
     end
     dirty[itemID] = true
+    views[itemID] = nil
     -- Register a new item right away so lists and scans see it; its string is written at logout.
     ns.Realm().series[itemID] = ns.Realm().series[itemID] or ""
 end
@@ -129,7 +160,7 @@ function ns.FlushHistory(trimAll)
         end
     end
     for itemID in pairs(targets) do
-        local s = ns.Series(itemID)
+        local s = AllSamples(itemID)
         if s then
             local text, n = Encode(s, oldest)
             realm.series[itemID] = text
@@ -152,6 +183,7 @@ function ns.ResetHistory()
     ns.db.realms[key] = nil
     wipe(cache)
     wipe(dirty)
+    wipe(views)
     ns.dataVersion = ns.dataVersion + 1
     log.warn("History for %s deleted by the user", key)
 end
@@ -161,7 +193,7 @@ function ns.PrintStats()
     local items, samples, bytes = 0, 0, 0
     for id, text in pairs(realm.series) do
         items = items + 1
-        local s = ns.Series(id)
+        local s = AllSamples(id)
         samples = samples + (s and #s.h or 0)
         bytes = bytes + #text
     end
