@@ -9,6 +9,7 @@ local DB_DEFAULTS = {
     realms = {},        -- [realm-faction] = { series = { [itemID] = encoded samples }, scans = { {t, kind, items}, ... } }
     tracked = {},       -- [itemID] = { craft = time(), reagent = time() }: last time any character's recipes used it
     watch = {},         -- [itemID] = true: added by hand with /tides watch
+    vendorPrices = {},  -- [itemID] = lowest price for one at a vendor with unlimited stock (Vendor.lua)
     ignore = {},        -- [itemID] = true: never recorded or shown
     herbBased = {},     -- [itemID] = true: crafts that use herbs, directly or through another craft (MarketShift.lua)
     fullRequested = 0,  -- time() of the last full AH scan seen (ours or another addon's): 15 min server throttle

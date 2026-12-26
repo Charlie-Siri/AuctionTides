@@ -5,7 +5,7 @@
 -- its spell ID). At UNIT_SPELLCAST_START the reagents and the output in your bags are counted. Afterwards:
 --   * reagents used: per slot, the reagent whose count dropped (else the first one you had enough of);
 --   * each reagent's cost: what you paid for it (your last AH buy or craft of it), else its AH price now (or
---     typical), else a vendor price VendorPrinter recorded. Gathered reagents count at what they'd sell for;
+--     typical), else a vendor's price (Vendor.lua). Gathered reagents count at what they'd sell for;
 --   * items made: how many more of the output you have once the bags settle (recipes with a fixed yield: that).
 -- Stored per realm and faction: realm.crafts[itemID] = { { time, unit cost, quantity, character, recipeID }, ... }
 -- (newest last, the last 10 per item). ns.CostBasis combines buys and crafts into "what you paid" for a stack.

@@ -582,9 +582,8 @@ local function ReagentPrice(itemID)
         local best = a.buyPct and a.r.typical * (1 + a.buyPct) or a.r.typical
         return now, math.min(best, now), a.price and "AH now" or "AH typical"
     end
-    -- No AH history: a vendor price VendorPrinter recorded, if it's installed.
-    local vp = _G.VendorPrinterDB
-    local vendor = vp and vp.vendorUnlimited and vp.vendorUnlimited[itemID]
+    -- No AH history: what a vendor asks for it.
+    local vendor = ns.VendorBuyPrice(itemID)
     if vendor then return vendor, vendor, "vendor" end
     return nil
 end

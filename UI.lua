@@ -969,7 +969,7 @@ local function DrawItem(id)
                 ns.Money(m.saleNow), ns.Money(m.marginNow))
             lines[#lines + 1] = ("   Buying reagents and selling at their best times: margin %s"):format(ns.Money(m.marginBest))
         elseif not m.complete then
-            lines[#lines + 1] = Gray("   Some reagents have no AH or vendor price yet.")
+            lines[#lines + 1] = Gray("   Some reagents have no AH or vendor price yet. Sold by a vendor? Open its shop once.")
         end
     end
     detail.body:SetText(table.concat(lines, "\n"))
@@ -1025,7 +1025,7 @@ local function DrawDetail()
     detail.body:SetText(table.concat({
         "Click an item to see when it's usually cheapest and most expensive, by day of the week and time of day.",
         "",
-        "Every visit to the Auction House adds a price sample for your reagents, your crafts and every gathered material. Full scans by other addons (VendorPrinter) count too.",
+        "Every visit to the Auction House adds a price sample for your reagents, your crafts and every gathered material. Full scans by other addons count too.",
         "",
         "Patterns firm up after about two weeks of visits at different times. Until then each item borrows its group's pattern (all Herbs, all your Alchemy crafts...), shown faded.",
     }, "\n"))
