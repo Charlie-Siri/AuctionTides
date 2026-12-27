@@ -8,7 +8,7 @@ local log = ns.Logger("Watch")
 local TRADE_GOODS = 7
 -- Trade Goods subclasses that are farmed or gathered.
 local GATHERED = {
-    [5] = "Cloth", [6] = "Leather", [7] = "Ore & Stone", [8] = "Meat & Fish", [9] = "Herbs",
+    [5] = "Cloth", [6] = "Leather", [7] = "Metal & Stone", [8] = "Meat & Fish", [9] = "Herbs",
     [10] = "Elemental", [12] = "Enchanting",
 }
 

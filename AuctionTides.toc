@@ -1,11 +1,18 @@
 ## Interface: 16001
 ## Title: Auction Tides
 ## Notes: Records AH prices over time and shows the best day and hour to buy your reagents and sell your crafts. /tides
-## Version: 0.12.0
+## Notes-esES: Registra los precios de la casa de subastas y muestra el mejor día y hora para comprar tus componentes y vender lo que creas. /tides
+## Notes-esMX: Registra los precios de la casa de subastas y muestra el mejor día y hora para comprar tus componentes y vender lo que creas. /tides
+## Notes-ptBR: Registra os preços da Casa de Leilões e mostra o melhor dia e hora para comprar seus reagentes e vender o que você cria. /tides
+## Version: 0.13.0
 ## SavedVariables: AuctionTidesDB, AuctionTidesLog
 ## SavedVariablesPerCharacter: AuctionTidesCharDB
 
 Log.lua
+Locale.lua
+Locales\esES.lua
+Locales\esMX.lua
+Locales\ptBR.lua
 AHScanAsk.lua
 AHButtons.lua
 Core.lua

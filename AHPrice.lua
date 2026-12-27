@@ -20,10 +20,11 @@
 -- is safe: Blizzard's Populate shows or hides it again whenever it fills the cell.
 local _, ns = ...
 local log = ns.Logger("AHPrice")
+local L = ns.L
 
 local TICK = 0.25
 local KEEP_LISTED = 3 * 86400   -- an item not seen on your Auctions tab for this long is forgotten (auctions last 48 h)
-local HEADER = "AH Price"
+local HEADER = L["AH Price"]
 local RED, GREEN, GRAY, DIM = "|cffff5555", "|cff55ff55", "|cff888888", "|cff9d9d9d"
 
 local driver, list
@@ -76,7 +77,7 @@ ns.RememberListed = function() return RememberListed() end
 -- The AH price
 ---------------------------------------------------------------------------
 local function AgeText(seconds)
-    if seconds < 3600 then return ("%d min"):format(math.max(1, math.floor(seconds / 60))) end
+    if seconds < 3600 then return (L["%d min"]):format(math.max(1, math.floor(seconds / 60))) end
     return ("%d h"):format(math.floor(seconds / 3600))
 end
 
@@ -118,7 +119,7 @@ local function Info(d)
         local age = info.stale and ("  " .. DIM .. "~" .. AgeText(info.age):gsub(" ", "") .. "|r") or ""
         if live.other == 0 then
             info.state, info.unit = "alone", nil
-            info.text = GREEN .. "only yours|r" .. age
+            info.text = GREEN .. L["only yours|r"] .. age
             return info
         end
         info.unit, info.listedQty = live.other, live.otherQty
@@ -128,14 +129,14 @@ local function Info(d)
     end
     local unit, seenAt, listedQty = Market(itemID)
     if not unit then
-        info.text, info.state = GRAY .. "no scan|r", "none"
+        info.text, info.state = GRAY .. L["no scan|r"], "none"
         return info
     end
     info.unit, info.age, info.listedQty = unit, time() - seenAt, listedQty
     info.stale = info.age > (ns.FRESH_HOURS or 2) * 3600
     local age = info.stale and ("  " .. DIM .. "~" .. AgeText(info.age):gsub(" ", "") .. "|r") or ""
     if unit == 0 then
-        info.text, info.state = GRAY .. "none listed|r" .. age, "unlisted"
+        info.text, info.state = GRAY .. L["none listed|r"] .. age, "unlisted"
         return info
     end
     info.state = State(unit, info.yours)
@@ -227,7 +228,7 @@ local function Header(on)
     for _, h in ipairs({ box:GetChildren() }) do
         local text = h.GetText and h:GetText()
         if text and h:IsShown() then
-            if on and text ~= HEADER and text:lower():find("bid") then
+            if on and text ~= HEADER and (text == AUCTION_HOUSE_HEADER_BID_PRICE or text:lower():find("bid")) then
                 h.tidesHeader = text
                 h:SetText(HEADER)
             elseif not on and text == HEADER and h.tidesHeader then
@@ -274,41 +275,41 @@ local function AddTooltip(tooltip, data)
     if not (info and On() and data and data.id == info.itemID) then return end
     local head = "|cff4fc3f7Auction Tides|r "
     if info.state == "none" then
-        tooltip:AddLine(head .. "no AH price yet: scan the AH (/tides scan)", 0.8, 0.8, 0.8, true)
+        tooltip:AddLine(head .. L["no AH price yet: scan the AH (/tides scan)"], 0.8, 0.8, 0.8, true)
     elseif info.state == "alone" then
-        tooltip:AddLine(head .. ("nobody else sells it (live search %s ago): you're the only seller"):format(AgeText(info.age)), 0.35, 1, 0.35, true)
+        tooltip:AddLine(head .. (L["nobody else sells it (live search %s ago): you're the only seller"]):format(AgeText(info.age)), 0.35, 1, 0.35, true)
     elseif info.live then
-        tooltip:AddLine(head .. ("cheapest from someone else: %s each (live search %s ago)"):format(ns.Money(info.unit), AgeText(info.age)), 1, 1, 1)
+        tooltip:AddLine(head .. (L["cheapest from someone else: %s each (live search %s ago)"]):format(ns.Money(info.unit), AgeText(info.age)), 1, 1, 1)
         if info.quantity > 1 then
-            tooltip:AddLine(("  %d of them at that price: %s"):format(info.quantity, ns.Money(info.unit * info.quantity)), 0.8, 0.8, 0.8)
+            tooltip:AddLine((L["  %d of them at that price: %s"]):format(info.quantity, ns.Money(info.unit * info.quantity)), 0.8, 0.8, 0.8)
         end
         if info.yours then
             if info.state == "undercut" then
-                tooltip:AddLine(("  Undercut: you ask %s each, %s more"):format(ns.Money(info.yours), ns.Money(info.yours - info.unit)), 1, 0.35, 0.35)
+                tooltip:AddLine((L["  Undercut: you ask %s each, %s more"]):format(ns.Money(info.yours), ns.Money(info.yours - info.unit)), 1, 0.35, 0.35)
             elseif info.state == "tied" then
-                tooltip:AddLine(("  Tied: you both ask %s each"):format(ns.Money(info.yours)), 0.35, 1, 0.35)
+                tooltip:AddLine((L["  Tied: you both ask %s each"]):format(ns.Money(info.yours)), 0.35, 1, 0.35)
             else
-                tooltip:AddLine(("  You're the cheapest: you ask %s each, %s less"):format(ns.Money(info.yours), ns.Money(info.unit - info.yours)), 0.35, 1, 0.35)
+                tooltip:AddLine((L["  You're the cheapest: you ask %s each, %s less"]):format(ns.Money(info.yours), ns.Money(info.unit - info.yours)), 0.35, 1, 0.35)
             end
         end
     elseif info.state == "unlisted" then
-        tooltip:AddLine(head .. ("nobody was selling it at the scan %s ago (before you posted?)"):format(AgeText(info.age)), 0.8, 0.8, 0.8, true)
+        tooltip:AddLine(head .. (L["nobody was selling it at the scan %s ago (before you posted?)"]):format(AgeText(info.age)), 0.8, 0.8, 0.8, true)
     else
-        tooltip:AddLine(head .. ("AH price: %s each, the cheapest in the scan %s ago"):format(ns.Money(info.unit), AgeText(info.age)), 1, 1, 1)
+        tooltip:AddLine(head .. (L["AH price: %s each, the cheapest in the scan %s ago"]):format(ns.Money(info.unit), AgeText(info.age)), 1, 1, 1)
         if info.quantity > 1 then
-            tooltip:AddLine(("  %d of them at that price: %s"):format(info.quantity, ns.Money(info.unit * info.quantity)), 0.8, 0.8, 0.8)
+            tooltip:AddLine((L["  %d of them at that price: %s"]):format(info.quantity, ns.Money(info.unit * info.quantity)), 0.8, 0.8, 0.8)
         end
         if info.yours then
             if info.state == "undercut" then
-                tooltip:AddLine(("  Undercut: you ask %s each, %s more"):format(ns.Money(info.yours), ns.Money(info.yours - info.unit)), 1, 0.35, 0.35)
+                tooltip:AddLine((L["  Undercut: you ask %s each, %s more"]):format(ns.Money(info.yours), ns.Money(info.yours - info.unit)), 1, 0.35, 0.35)
             elseif info.state == "tied" then
-                tooltip:AddLine(("  You're the cheapest at %s each (or tied with someone)"):format(ns.Money(info.yours)), 0.35, 1, 0.35)
+                tooltip:AddLine((L["  You're the cheapest at %s each (or tied with someone)"]):format(ns.Money(info.yours)), 0.35, 1, 0.35)
             else
-                tooltip:AddLine(("  You're the cheapest: you ask %s each"):format(ns.Money(info.yours)), 0.35, 1, 0.35)
+                tooltip:AddLine((L["  You're the cheapest: you ask %s each"]):format(ns.Money(info.yours)), 0.35, 1, 0.35)
             end
         end
     end
-    if info.stale then tooltip:AddLine("  That price is old: scan again to be sure (/tides auctions)", 0.6, 0.6, 0.6) end
+    if info.stale then tooltip:AddLine(L["  That price is old: scan again to be sure (/tides auctions)"], 0.6, 0.6, 0.6) end
     tooltip:Show()
 end
 

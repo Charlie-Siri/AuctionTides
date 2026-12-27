@@ -19,6 +19,7 @@
 -- dip that recovers ("rebound"), a falling market ("wait"), or not proven yet.
 local _, ns = ...
 local log = ns.Logger("Analysis")
+local L = ns.L
 
 local BLOCK_HOURS = 4
 local BLOCKS = 24 / BLOCK_HOURS
@@ -46,8 +47,10 @@ local REBOUND_DOWN = 0.97    -- "kept falling": later prices 3%+ below it
 ns.TREND_HOURS, ns.AFTER_MAX = TREND_HOURS, AFTER_MAX
 
 ns.BLOCKS, ns.BLOCK_HOURS, ns.CELLS = BLOCKS, BLOCK_HOURS, CELLS
-ns.DAYS = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
-ns.DAY_NAMES = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" }
+ns.DAYS = { L["Mon"], L["Tue"], L["Wed"], L["Thu"], L["Fri"], L["Sat"], L["Sun"] }
+-- The client's date() names days and months in English.
+function ns.DayText(t, fmt) return ("%s %s"):format(ns.DAYS[(date("*t", t).wday + 5) % 7 + 1], date(fmt, t)) end
+ns.DAY_NAMES = { L["Monday"], L["Tuesday"], L["Wednesday"], L["Thursday"], L["Friday"], L["Saturday"], L["Sunday"] }
 
 ---------------------------------------------------------------------------
 -- Time cells
@@ -88,17 +91,17 @@ end
 function ns.NextText(c)
     local h = ns.HoursUntil(c)
     if h == nil then return "" end
-    if h == 0 then return "|cffffffffnow|r" end
-    if h < 24 then return ("next in %dh"):format(h) end
-    return ("next in %dd"):format(math.floor(h / 24 + 0.5))
+    if h == 0 then return "|cffffffff" .. L["now"] .. "|r" end
+    if h < 24 then return (L["next in %dh"]):format(h) end
+    return (L["next in %dd"]):format(math.floor(h / 24 + 0.5))
 end
 
 function ns.WhenText(c)
     local h = ns.HoursUntil(c)
     if h == nil then return ns.CellLabel(c) end
-    if h == 0 then return "now" end
-    if h < 24 then return ("in %dh (%s)"):format(h, ns.CellLabel(c)) end
-    return ("%s (in %dd)"):format(ns.CellLabel(c), math.floor(h / 24 + 0.5))
+    if h == 0 then return L["now"] end
+    if h < 24 then return (L["in %dh (%s)"]):format(h, ns.CellLabel(c)) end
+    return (L["%s (in %dd)"]):format(ns.CellLabel(c), math.floor(h / 24 + 0.5))
 end
 
 ---------------------------------------------------------------------------
@@ -364,6 +367,7 @@ end
 -- Advice: what the data says about buying/selling an item, and when
 ---------------------------------------------------------------------------
 local adviceCache = {}
+ns.ACTION_NAMES = { buy = L["BUY"], sell = L["SELL"], wait = L["WAIT"] }
 
 function ns.Advice(itemID)
     local nowHour = ns.HourNow()
@@ -432,17 +436,16 @@ function ns.Advice(itemID)
     local s = ns.db.settings
     local stack = math.min(ns.ItemStack(itemID), ns.DEPTH)
     a.lot = stack
-    local vs = t and "where its trend says it should be now" or "its usual price for this time"
     if a.dev and a.dev <= -s.buyThreshold then
-        a.action, a.reason = "buy", ("%d%% below %s"):format(math.floor(-a.dev * 100 + 0.5), vs)
+        a.action, a.reason = "buy", (t and L["%d%% below where its trend says it should be now"] or L["%d%% below its usual price for this time"]):format(math.floor(-a.dev * 100 + 0.5))
     elseif a.dev and a.dev >= s.sellThreshold then
-        a.action, a.reason = "sell", ("%d%% above %s"):format(math.floor(a.dev * 100 + 0.5), vs)
+        a.action, a.reason = "sell", (t and L["%d%% above where its trend says it should be now"] or L["%d%% above its usual price for this time"]):format(math.floor(a.dev * 100 + 0.5))
     elseif a.unlisted and r.typical then
-        a.action, a.reason = "sell", "nobody is selling it right now"
+        a.action, a.reason = "sell", L["nobody is selling it right now"]
     elseif not a.dev and a.buyCell and a.nowPct and a.buyPct <= -0.04 and a.nowPct <= a.buyPct + 0.01 then
-        a.action, a.reason, a.seasonal = "buy", "this is usually its cheapest time (no fresh price: scan to confirm)", true
+        a.action, a.reason, a.seasonal = "buy", L["this is usually its cheapest time (no fresh price: scan to confirm)"], true
     elseif not a.dev and a.sellCell and a.nowPct and a.sellPct >= 0.04 and a.nowPct >= a.sellPct - 0.01 then
-        a.action, a.reason, a.seasonal = "sell", "this is usually its most expensive time (no fresh price: scan to confirm)", true
+        a.action, a.reason, a.seasonal = "sell", L["this is usually its most expensive time (no fresh price: scan to confirm)"], true
     end
     if a.action == "buy" then ns.BuyVerdict(a)
     elseif a.action == "sell" then ns.SellVerdict(a) end
@@ -495,9 +498,14 @@ end
 
 -- "now", "in 5h", "in 3d" (rounded) for an hour offset.
 function ns.InText(hours)
-    if hours <= 0 then return "now" end
-    if hours < 24 then return ("in %dh"):format(hours) end
-    return ("in %dd"):format(math.floor(hours / 24 + 0.5))
+    if hours <= 0 then return L["now"] end
+    if hours < 24 then return (L["in %dh"]):format(hours) end
+    return (L["in %dd"]):format(math.floor(hours / 24 + 0.5))
+end
+
+function ns.HoursText(hours)
+    if hours < 24 then return ("%dh"):format(hours) end
+    return ("%dd"):format(math.floor(hours / 24 + 0.5))
 end
 
 -- Net per unit after the AH cut, selling at price.
@@ -511,8 +519,8 @@ local function P(v) return ("%+.0f%%"):format(v * 100) end
 -- One line about the trend, for the detail panel and chat.
 function ns.TrendText(t)
     if not t then return nil end
-    local word = t.state == "falling" and "|cffff6060falling|r" or t.state == "rising" and "|cff40ff40rising|r" or "flat"
-    return ("Trend %s, %s a week over %d days with prices (%d%% of day pairs agree)"):format(word, P(t.perWeek), t.days,
+    local word = t.state == "falling" and L["|cffff6060falling|r"] or t.state == "rising" and L["|cff40ff40rising|r"] or L["flat"]
+    return (L["Trend %s, %s a week over %d days with prices (%d%% of day pairs agree)"]):format(word, P(t.perWeek), t.days,
         math.floor(t.agree * 100 + 0.5))
 end
 
@@ -521,28 +529,28 @@ end
 function ns.BuyVerdict(a)
     local t, d = a.r.trend, a.r.dips
     local rate = d.n > 0 and d.up / d.n or nil
-    local record = d.n > 0 and ("after %d earlier dip%s like this it went up again %d time%s (median %s within 4 days)"):format(
-        d.n, d.n == 1 and "" or "s", d.up, d.up == 1 and "" or "s", P(d.median or 0)) or nil
+    local record = d.n > 0 and (L["after earlier dips like this it went up again %d of %d times (median %s within 4 days)"]):format(
+        d.up, d.n, P(d.median or 0)) or nil
     if t and t.state == "falling" then
         a.action, a.signal = "wait", "falling"
-        a.evidence = ("the price is falling %s a week, so it will likely be cheaper later: wait until it levels off"):format(P(-t.perWeek):gsub("^%+", ""))
-        a.short = ("falling %d%%/wk"):format(math.floor(-t.perWeek * 100 + 0.5))
+        a.evidence = (L["the price is falling %s a week, so it will likely be cheaper later: wait until it levels off"]):format(P(-t.perWeek):gsub("^%+", ""))
+        a.short = (L["falling %d%%/wk"]):format(math.floor(-t.perWeek * 100 + 0.5))
     elseif d.n >= 3 and rate < 0.4 then
         a.action, a.signal = "wait", "dropping"
-        a.evidence = record .. ": dips like this usually kept going"
-        a.short = ("up %d of %d"):format(d.up, d.n)
+        a.evidence = record .. L[": dips like this usually kept going"]
+        a.short = (L["up %d of %d"]):format(d.up, d.n)
     elseif (d.n >= 3 and rate >= 0.6) or (t and t.state == "rising" and (d.n < 3 or rate >= 0.4)) then
         a.signal = "rebound"
         local parts = {}
         if d.n >= 3 then parts[#parts + 1] = record end
-        if t and t.state == "rising" then parts[#parts + 1] = ("the trend is rising %s a week"):format(P(t.perWeek)) end
-        a.evidence = table.concat(parts, ", and ")
-        a.short = d.n >= 3 and ("rebounds %d/%d"):format(d.up, d.n) or "rising trend"
+        if t and t.state == "rising" then parts[#parts + 1] = (L["the trend is rising %s a week"]):format(P(t.perWeek)) end
+        a.evidence = table.concat(parts, L[", and "])
+        a.short = d.n >= 3 and (L["rebounds %d/%d"]):format(d.up, d.n) or L["rising trend"]
     else
         a.signal = "unproven"
-        a.evidence = (record and (record .. ": a mixed record") or "no earlier dips like this to learn from yet")
-            .. (t and "; the trend is flat" or "; not enough days for a trend yet")
-        a.short = "unproven"
+        a.evidence = (record and (record .. L[": a mixed record"]) or L["no earlier dips like this to learn from yet"])
+            .. (t and L["; the trend is flat"] or L["; not enough days for a trend yet"])
+        a.short = L["unproven"]
     end
 end
 
@@ -552,17 +560,17 @@ function ns.SellVerdict(a)
     local t, sp = a.r.trend, a.r.spikes
     if t and t.state == "rising" then
         a.signal = "rising"
-        a.evidence = ("the price is still rising %s a week: holding a few days may pay more"):format(P(t.perWeek))
-        a.short = ("rising %d%%/wk"):format(math.floor(t.perWeek * 100 + 0.5))
+        a.evidence = (L["the price is still rising %s a week: holding a few days may pay more"]):format(P(t.perWeek))
+        a.short = (L["rising %d%%/wk"]):format(math.floor(t.perWeek * 100 + 0.5))
     elseif sp.n >= 3 and sp.back / sp.n >= 0.6 then
         a.signal = "fallsback"
-        a.evidence = ("after %d earlier spikes like this it fell back %d times (median %s within 4 days): sell while it lasts"):format(
+        a.evidence = (L["after %d earlier spikes like this it fell back %d times (median %s within 4 days): sell while it lasts"]):format(
             sp.n, sp.back, P(sp.median or 0))
-        a.short = ("fades %d/%d"):format(sp.back, sp.n)
+        a.short = (L["fades %d/%d"]):format(sp.back, sp.n)
     elseif t and t.state == "falling" then
         a.signal = "falling"
-        a.evidence = ("the market is falling %s a week: selling sooner beats later"):format(P(-t.perWeek):gsub("^%+", ""))
-        a.short = "falling: sell"
+        a.evidence = (L["the market is falling %s a week: selling sooner beats later"]):format(P(-t.perWeek):gsub("^%+", ""))
+        a.short = L["falling: sell"]
     end
 end
 
@@ -580,11 +588,11 @@ local function ReagentPrice(itemID)
     if a and a.r.typical then
         local now = a.price or a.r.typical
         local best = a.buyPct and a.r.typical * (1 + a.buyPct) or a.r.typical
-        return now, math.min(best, now), a.price and "AH now" or "AH typical"
+        return now, math.min(best, now), a.price and L["AH now"] or L["AH typical"]
     end
     -- No AH history: what a vendor asks for it.
     local vendor = ns.VendorBuyPrice(itemID)
-    if vendor then return vendor, vendor, "vendor" end
+    if vendor then return vendor, vendor, L["vendor"] end
     return nil
 end
 ns.ReagentPrice = ReagentPrice
@@ -693,23 +701,23 @@ end
 ---------------------------------------------------------------------------
 function ns.PrintItem(itemID)
     local a = ns.Advice(itemID)
-    if not a then return ns.Print("No price history for %s yet.", ns.ItemLink(itemID)) end
+    if not a then return ns.Print(L["No price history for %s yet."], ns.ItemLink(itemID)) end
     local r = a.r
-    ns.Print("%s: %d samples over %d week(s), typical %s, confidence %s.", ns.ItemLink(itemID), r.samples, r.weeks,
-        ns.Money(r.typical), a.confidence)
+    ns.Print(L["%s: %d samples over %d week(s), typical %s, confidence %s."], ns.ItemLink(itemID), r.samples, r.weeks,
+        ns.Money(r.typical), L[a.confidence])
     if a.buyCell then
-        print(("  Cheapest: %s (%s)   Most expensive: %s (%s)"):format(ns.WhenText(a.buyCell), ns.Pct(a.buyPct, true),
+        print((L["  Cheapest: %s (%s)   Most expensive: %s (%s)"]):format(ns.WhenText(a.buyCell), ns.Pct(a.buyPct, true),
             ns.WhenText(a.sellCell), ns.Pct(a.sellPct, false)))
     else
-        print("  Not enough data yet for day/time patterns: scan at different times of the day and week.")
+        print(L["  Not enough data yet for day/time patterns: scan at different times of the day and week."])
     end
-    if a.price then print(("  Now: %s (%s vs expected now, %s vs 2-week typical)"):format(ns.Money(a.price),
+    if a.price then print((L["  Now: %s (%s vs expected now, %s vs 2-week typical)"]):format(ns.Money(a.price),
         ns.Pct(a.dev, true), ns.Pct(a.devTypical or a.dev, true))) end
     if a.trend then print("  " .. ns.TrendText(a.trend) .. ".") end
-    if a.action then print(("  -> %s: %s%s."):format(a.action:upper(), a.reason, a.evidence and ("; " .. a.evidence) or "")) end
+    if a.action then print(("  -> %s: %s%s."):format(ns.ACTION_NAMES[a.action], a.reason, a.evidence and ("; " .. a.evidence) or "")) end
     local m = ns.CraftMargin(itemID)
     if m and m.marginNow then
-        print(("  Craft: cost %s, sells %s, margin now %s, with best timing %s"):format(ns.Money(m.cost),
+        print((L["  Craft: cost %s, sells %s, margin now %s, with best timing %s"]):format(ns.Money(m.cost),
             ns.Money(m.saleNow), ns.Money(m.marginNow), ns.Money(m.marginBest)))
     end
 end
@@ -722,25 +730,25 @@ function ns.PrintBest()
         for i = 1, math.min(limit, #entries) do print("  " .. fmt(entries[i])) end
     end
     ns.PrintSell(true)
-    list("|cff40ff40Buy now:|r", now.buy, 6, function(e)
+    list(L["|cff40ff40Buy now:|r"], now.buy, 6, function(e)
         return ("%s %s - %s; %s"):format(ns.ItemLink(e.itemID), e.a.price and ns.Money(e.a.price) or "", e.a.reason, e.a.evidence or "")
     end)
-    list("|cffffd040Selling high:|r", now.sell, 6, function(e)
+    list(L["|cffffd040Selling high:|r"], now.sell, 6, function(e)
         return ("%s %s - %s%s"):format(ns.ItemLink(e.itemID), e.a.price and ns.Money(e.a.price) or "", e.a.reason,
             e.a.evidence and ("; " .. e.a.evidence) or "")
     end)
-    list("|cffff6060Cheap but wait:|r", now.wait, 4, function(e)
+    list(L["|cffff6060Cheap but wait:|r"], now.wait, 4, function(e)
         return ("%s %s - %s"):format(ns.ItemLink(e.itemID), e.a.price and ns.Money(e.a.price) or "", e.a.evidence or "")
     end)
-    list("|cff80c0ffCraft and sell now:|r", now.craft, 5, function(e)
-        return ("%s margin %s each craft"):format(ns.ItemLink(e.itemID), ns.Money(e.m.marginNow))
+    list(L["|cff80c0ffCraft and sell now:|r"], now.craft, 5, function(e)
+        return (L["%s margin %s each craft"]):format(ns.ItemLink(e.itemID), ns.Money(e.m.marginNow))
     end)
-    list("Coming up (24 h):", now.soon, 5, function(e)
-        return ("%s %s %s (%s)"):format(e.kind == "buy" and "Buy" or "Sell", ns.ItemLink(e.itemID), ns.WhenText(e.cell),
+    list(L["Coming up (24 h):"], now.soon, 5, function(e)
+        return ("%s %s %s (%s)"):format(e.kind == "buy" and L["Buy"] or L["Sell"], ns.ItemLink(e.itemID), ns.WhenText(e.cell),
             ns.Pct(e.pct, e.kind == "buy"))
     end)
     if #now.buy + #now.sell + #now.craft + #now.soon + #now.wait + #ns.SellList().now == 0 then
-        ns.Print("Nothing stands out right now. %s", ns.LastScan() and "Patterns need a couple of weeks of scans at different times."
-            or "Open the Auction House to record your first scan.")
+        ns.Print(ns.LastScan() and L["Nothing stands out right now. Patterns need a couple of weeks of scans at different times."]
+            or L["Nothing stands out right now. Open the Auction House to record your first scan."])
     end
 end

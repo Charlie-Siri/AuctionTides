@@ -10,6 +10,7 @@
 -- the last 10 per item).
 local _, ns = ...
 local log = ns.Logger("Purchases")
+local L = ns.L
 
 local KEEP = 10
 
@@ -56,7 +57,7 @@ local function Record(itemID, unit, qty, how)
     if plan and GetTime() - (told[itemID] or -math.huge) >= 60 then
         told[itemID] = GetTime()
         local net = ns.AfterCut(plan.price)
-        ns.Print("Bought %dx %s at %s. Best time to sell: %s (%s), around %s: %s each after the AH cut.", qty or 1,
+        ns.Print(L["Bought %dx %s at %s. Best time to sell: %s (%s), around %s: %s each after the AH cut."], qty or 1,
             ns.ItemLink(itemID), ns.Money(unit), ns.CellLabel(plan.cell, true), ns.InText(plan.hours), ns.Money(plan.price),
             ns.Money(net - unit))
     end
@@ -140,12 +141,12 @@ function ns.PurchaseText(itemID)
     local crafts = ns.CraftsOf and ns.CraftsOf(itemID)
     local c = crafts and crafts[#crafts]
     if c and (not last or c[1] > last.time) then
-        local who = c[4] ~= Me() and (" by " .. c[4]) or ""
-        return ("You last crafted %sx at %s each (reagents), %s%s"):format(tostring(c[3]), ns.Money(c[2]), date("%a %d %b", c[1]), who), c[2]
+        local who = c[4] ~= Me() and (" (" .. c[4] .. ")") or ""
+        return (L["You last crafted %sx at %s each (reagents), %s"]):format(tostring(c[3]), ns.Money(c[2]), ns.DayText(c[1], L["%d %b"])) .. who, c[2]
     end
     if not last then return nil end
-    local who = last.char ~= Me() and (" by " .. last.char) or ""
-    return ("You last bought %dx at %s each, %s%s"):format(last.qty, ns.Money(last.unit), date("%a %d %b", last.time), who), last.unit
+    local who = last.char ~= Me() and (" (" .. last.char .. ")") or ""
+    return (L["You last bought %dx at %s each, %s"]):format(last.qty, ns.Money(last.unit), ns.DayText(last.time, L["%d %b"])) .. who, last.unit
 end
 
 ns.Listen("PURCHASES", function() if ns.Refresh then ns.Refresh() end end)

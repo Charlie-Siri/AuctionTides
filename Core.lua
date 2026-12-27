@@ -1,5 +1,6 @@
 -- Core: namespace, saved variables, event dispatch, shared helpers, slash commands.
 local addonName, ns = ...
+local L = ns.L
 
 ns.name = addonName
 local log = ns.Logger("Core")
@@ -151,7 +152,7 @@ function ns.ItemLink(itemID)
     local name, link = GetItemInfo(itemID)
     if not name then
         Request(itemID)
-        return "|cff888888item " .. itemID .. "|r"
+        return L["|cff888888item "] .. itemID .. "|r"
     end
     return link or name
 end
@@ -248,7 +249,7 @@ ns.On("ADDON_LOADED", function(_, loaded)
     AuctionTidesCharDB = AuctionTidesCharDB or {}
     -- 0.5.0: scans on opening the AH ask first. Someone who had turned both auto scans off keeps them off.
     local old = AuctionTidesDB.settings
-    if old and old.scanOnOpen == nil and old.autoScan == false and old.autoFull == false then old.scanOnOpen = "off" end
+    if old and old.scanOnOpen == nil and old.autoScan == false and old.autoFull == false then old.scanOnOpen = L["off"] end
     -- 0.8.0: the window no longer opens with the AH (a button under it does that); turned off once for everyone.
     if old and not AuctionTidesDB.autoOpenOff then old.autoOpen = false end
     AuctionTidesDB.autoOpenOff = true
@@ -309,7 +310,7 @@ end
 
 function ns.PrintDebug()
     local version, build, _, interface = GetBuildInfo()
-    ns.Print("Client %s (build %s), interface %s.", tostring(version), tostring(build), tostring(interface))
+    ns.Print(L["Client %s (build %s), interface %s."], tostring(version), tostring(build), tostring(interface))
     local missing = {}
     for _, check in ipairs(API_CHECKS) do
         local found = false
@@ -319,13 +320,13 @@ function ns.PrintDebug()
         if not found then missing[#missing + 1] = check end
     end
     if #missing == 0 then
-        ns.Print("All %d APIs used by the addon are present.", #API_CHECKS)
+        ns.Print(L["All %d APIs used by the addon are present."], #API_CHECKS)
     else
-        ns.Print("Missing APIs: %s", table.concat(missing, ", "))
+        ns.Print(L["Missing APIs: %s"], table.concat(missing, ", "))
     end
     ns.PrintStats()
     local lines, level = ns.LogStats()
-    ns.Print("Log: %d lines, level %s. /reload saves it to disk.", lines, level)
+    ns.Print(L["Log: %d lines, level %s. /reload saves it to disk."], lines, level)
 end
 
 ---------------------------------------------------------------------------
@@ -334,7 +335,7 @@ end
 local function Toggle(key, label, value)
     local s = ns.db.settings
     if value == "on" then s[key] = true elseif value == "off" then s[key] = false else s[key] = not s[key] end
-    ns.Print("%s: %s.", label, s[key] and "on" or "off")
+    ns.Print("%s: %s.", label, s[key] and L["on"] or L["off"])
     ns.Fire("SETTINGS")
 end
 
@@ -342,6 +343,8 @@ local function ItemFromArgs(rest)
     local id = tonumber(rest:match("item:(%d+)") or rest:match("^(%d+)$"))
     return id
 end
+
+local PROGRESS_NAMES = { milestones = L["every 10%"], all = L["every item"], off = L["off"] }
 
 SLASH_AUCTIONTIDES1 = "/tides"
 SLASH_AUCTIONTIDES2 = "/auctiontides"
@@ -366,14 +369,14 @@ SlashCmdList.AUCTIONTIDES = function(input)
         ns.PrintBest()
     elseif cmd == "item" then
         local id = ItemFromArgs(rest)
-        if id then ns.PrintItem(id) else ns.Print("Usage: /tides item <item link or ID>") end
+        if id then ns.PrintItem(id) else ns.Print(L["Usage: /tides item <item link or ID>"]) end
     elseif cmd == "watch" or cmd == "unwatch" or cmd == "ignore" or cmd == "unignore" then
         local id = ItemFromArgs(rest)
-        if not id then return ns.Print("Usage: /tides %s <item link or ID>", cmd) end
+        if not id then return ns.Print(L["Usage: /tides %s <item link or ID>"], cmd) end
         local list = (cmd == "watch" or cmd == "unwatch") and ns.db.watch or ns.db.ignore
         list[id] = (cmd == "watch" or cmd == "ignore") or nil
-        ns.Print("%s %s.", ns.ItemLink(id), ({ watch = "is now watched", unwatch = "is no longer watched",
-            ignore = "is now ignored", unignore = "is no longer ignored" })[cmd])
+        ns.Print(({ watch = L["%s is now watched."], unwatch = L["%s is no longer watched."],
+            ignore = L["%s is now ignored."], unignore = L["%s is no longer ignored."] })[cmd], ns.ItemLink(id))
         ns.InvalidateWatch()
         ns.Fire("DATA")
     elseif cmd == "onopen" then
@@ -382,26 +385,26 @@ SlashCmdList.AUCTIONTIDES = function(input)
             ns.db.settings.scanOnOpen = mode
             log.info("scanOnOpen set to %s", mode)
         end
-        ns.Print("When the AH opens: %s. Change: /tides onopen ask|auto|off.", ({
-            ask = "ask whether to scan", auto = "scan right away", off = "don't scan" })[ns.db.settings.scanOnOpen] or "?")
+        ns.Print(L["When the AH opens: %s. Change: /tides onopen ask|auto|off."], ({
+            ask = L["ask whether to scan"], auto = L["scan right away"], off = L["don't scan"] })[ns.db.settings.scanOnOpen] or "?")
     elseif cmd == "autoscan" then
-        Toggle("autoScan", "Auto mode: quick scan when the AH opens", rest:lower())
+        Toggle("autoScan", L["Auto mode: quick scan when the AH opens"], rest:lower())
     elseif cmd == "autofull" then
-        Toggle("autoFull", "Auto mode: full scan when the AH opens (if off cooldown)", rest:lower())
+        Toggle("autoFull", L["Auto mode: full scan when the AH opens (if off cooldown)"], rest:lower())
     elseif cmd == "unlearned" then
-        Toggle("includeUnlearned", "Track crafts of unlearned recipes", rest:lower())
+        Toggle("includeUnlearned", L["Track crafts of unlearned recipes"], rest:lower())
         ns.InvalidateWatch()
         ns.Fire("DATA")
     elseif cmd == "tooltip" then
-        Toggle("tooltip", "Tooltip timing lines", rest:lower())
+        Toggle("tooltip", L["Tooltip timing lines"], rest:lower())
     elseif cmd == "ahprice" then
-        Toggle("ahPrice", "AH price in the Auctions tab's Bid column", rest:lower())
+        Toggle("ahPrice", L["AH price in the Auctions tab's Bid column"], rest:lower())
     elseif cmd == "deposit" or cmd == "deposits" then
-        if rest ~= "" then Toggle("depositTip", "Deposit line on tooltips", rest:lower()) else ns.PrintDeposits() end
+        if rest ~= "" then Toggle("depositTip", L["Deposit line on tooltips"], rest:lower()) else ns.PrintDeposits() end
     elseif cmd == "autoopen" then
-        Toggle("autoOpen", "Open the window with the AH", rest:lower())
+        Toggle("autoOpen", L["Open the window with the AH"], rest:lower())
     elseif cmd == "sellreminder" or cmd == "remind" then
-        Toggle("sellReminder", "At the AH, say what you have that's worth selling now", rest:lower())
+        Toggle("sellReminder", L["At the AH, say what you have that's worth selling now"], rest:lower())
     elseif cmd == "sell" then
         ns.PrintSell()
     elseif cmd == "threshold" then
@@ -412,24 +415,24 @@ SlashCmdList.AUCTIONTIDES = function(input)
             s.sellThreshold = (tonumber(sell) or tonumber(buy)) / 100
             ns.Fire("DATA")
         end
-        ns.Print("Buy when %d%% below typical, sell when %d%% above. Change: /tides threshold <buy%%> [sell%%].",
+        ns.Print(L["Buy when %d%% below typical, sell when %d%% above. Change: /tides threshold <buy%%> [sell%%]."],
             math.floor(s.buyThreshold * 100 + 0.5), math.floor(s.sellThreshold * 100 + 0.5))
     elseif cmd == "retention" then
         local days = tonumber(rest)
         if days and days >= 14 then
             ns.db.settings.retentionDays = math.floor(days)
-            ns.Print("Keeping %d days of history.", ns.db.settings.retentionDays)
+            ns.Print(L["Keeping %d days of history."], ns.db.settings.retentionDays)
         else
-            ns.Print("Keeping %d days of history. Change: /tides retention <days, at least 14>.", ns.db.settings.retentionDays)
+            ns.Print(L["Keeping %d days of history. Change: /tides retention <days, at least 14>."], ns.db.settings.retentionDays)
         end
     elseif cmd == "progress" then
         local mode = rest:lower()
         if mode == "milestones" or mode == "all" or mode == "off" then
             ns.db.settings.progressChat = mode
-            ns.Print("Chat progress: %s.", mode)
+            ns.Print(L["Chat progress: %s."], PROGRESS_NAMES[mode])
         else
-            ns.Print("Chat progress is %s. Use /tides progress milestones|all|off (the on-screen bar always shows).",
-                ns.db.settings.progressChat)
+            ns.Print(L["Chat progress is %s. Use /tides progress milestones|all|off (the on-screen bar always shows)."],
+                PROGRESS_NAMES[ns.db.settings.progressChat] or "?")
         end
     elseif cmd == "shift" then
         local mode = rest:lower()
@@ -441,37 +444,37 @@ SlashCmdList.AUCTIONTIDES = function(input)
         ns.PrintDebug()
     elseif cmd == "reset" then
         if rest:lower() ~= "confirm" then
-            return ns.Print("This deletes all price history for %s. Type /tides reset confirm.", ns.RealmKey())
+            return ns.Print(L["This deletes all price history for %s. Type /tides reset confirm."], ns.RealmKey())
         end
         ns.ResetHistory()
-        ns.Print("Price history for %s deleted.", ns.RealmKey())
+        ns.Print(L["Price history for %s deleted."], ns.RealmKey())
         ns.Fire("DATA")
     elseif cmd == "forget" then
         wipe(ns.char.professions)
         ns.InvalidateWatch()
-        ns.Print("Recipe data for this character cleared. Open your profession windows to read them again.")
+        ns.Print(L["Recipe data for this character cleared. Open your profession windows to read them again."])
         ns.Fire("DATA")
     else
-        ns.Print("Commands:")
-        print("  /tides - open or close the window (/tides now | reagents | crafts opens a tab)")
-        print("  /tides best - what to buy and sell right now, in chat")
-        print("  /tides sell - what in your bags and bank to sell now, or when")
-        print("  /tides item <link> - an item's best times to buy and sell")
-        print("  /tides scan - quick scan of tracked items (AH open, no cooldown)")
-        print("  /tides auctions - live search of each item you have up: who undercuts you (AH open)")
-        print("  /tides full - full AH scan (AH open, once per 15 min)")
-        print("  /tides watch|unwatch <link> - track any item by hand; /tides ignore|unignore <link>")
-        print("  /tides onopen ask|auto|off - when the AH opens: ask whether to scan (default), scan right away, or not")
-        print("  /tides autoscan | autofull [on|off] - which scans auto mode runs")
-        print("  /tides unlearned [on|off] - also track crafts of recipes you haven't learned")
-        print("  /tides threshold <buy%> [sell%] - how far from typical counts as a deal (default 7)")
-        print("  /tides retention <days> - how much history to keep (default 120)")
-        print("  /tides shift [on|off] - ignore herb-based items' prices from before the herb change of 18 Dec (default on)")
-        print("  /tides autoopen [on|off] - open the window with the AH")
-        print("  /tides remind [on|off] - at the AH, say in chat what you have that's worth selling now")
+        ns.Print(L["Commands:"])
+        print(L["  /tides - open or close the window (/tides now | reagents | crafts opens a tab)"])
+        print(L["  /tides best - what to buy and sell right now, in chat"])
+        print(L["  /tides sell - what in your bags and bank to sell now, or when"])
+        print(L["  /tides item <link> - an item's best times to buy and sell"])
+        print(L["  /tides scan - quick scan of tracked items (AH open, no cooldown)"])
+        print(L["  /tides auctions - live search of each item you have up: who undercuts you (AH open)"])
+        print(L["  /tides full - full AH scan (AH open, once per 15 min)"])
+        print(L["  /tides watch|unwatch <link> - track any item by hand; /tides ignore|unignore <link>"])
+        print(L["  /tides onopen ask|auto|off - when the AH opens: ask whether to scan (default), scan right away, or not"])
+        print(L["  /tides autoscan | autofull [on|off] - which scans auto mode runs"])
+        print(L["  /tides unlearned [on|off] - also track crafts of recipes you haven't learned"])
+        print(L["  /tides threshold <buy%> [sell%] - how far from typical counts as a deal (default 7)"])
+        print(L["  /tides retention <days> - how much history to keep (default 120)"])
+        print(L["  /tides shift [on|off] - ignore herb-based items' prices from before the herb change of 18 Dec (default on)"])
+        print(L["  /tides autoopen [on|off] - open the window with the AH"])
+        print(L["  /tides remind [on|off] - at the AH, say in chat what you have that's worth selling now"])
         print("  /tides tooltip [on|off], /tides progress <milestones|all|off>")
-        print("  /tides deposit [on|off] - the AH deposit line on tooltips, and the rates it uses")
-        print("  /tides ahprice [on|off] - the Auctions tab's Bid column shows the AH price of your auctions (undercut or not)")
+        print(L["  /tides deposit [on|off] - the AH deposit line on tooltips, and the rates it uses"])
+        print(L["  /tides ahprice [on|off] - the Auctions tab's Bid column shows the AH price of your auctions (undercut or not)"])
         print("  /tides stats, /tides debug, /tides reset confirm, /tides forget")
         print("  /tides log [n], /tides log level <debug|info|warn|error>, /tides log echo [on|off], /tides log clear")
     end

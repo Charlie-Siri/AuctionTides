@@ -5,9 +5,10 @@
 -- Only herb-based items are cut, and the old samples stay in the saved history (/tides shift off shows them again).
 local _, ns = ...
 local log = ns.Logger("MarketShift")
+local L = ns.L
 
 local SHIFT_HOUR = 499334   -- 18 Dec 2026 14:00 UTC, as time() / 3600
-ns.SHIFT_TEXT = "Prices from before 18 Dec aren't used: that hotfix doubled herbs per node"
+ns.SHIFT_TEXT = L["Prices from before 18 Dec aren't used: that hotfix doubled herbs per node"]
 
 local TRADE_GOODS, HERB = 7, 9
 local CONSUMABLE = 0
@@ -63,10 +64,10 @@ function ns.PrintShift()
         if n > 0 then items, samples = items + 1, samples + n end
     end
     if ns.db.settings.ignoreOldHerbPrices then
-        ns.Print("%s. %d old samples of %d herb-based items are ignored, not deleted. Undo: /tides shift off.",
+        ns.Print(L["%s. %d old samples of %d herb-based items are ignored, not deleted. Undo: /tides shift off."],
             ns.SHIFT_TEXT, samples, items)
     else
-        ns.Print("Herb-based items use all their prices, also from before the herb change of 18 Dec. Ignore those: /tides shift on.")
+        ns.Print(L["Herb-based items use all their prices, also from before the herb change of 18 Dec. Ignore those: /tides shift on."])
     end
 end
 

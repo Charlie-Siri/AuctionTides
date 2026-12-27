@@ -6,6 +6,7 @@
 -- item, so nothing is multiplied by the quantity. Sold rows count at what they sold for; bid-only auctions at their bid.
 local _, ns = ...
 local log = ns.Logger("MyAuctions")
+local L = ns.L
 
 local LINE_GAP = 14
 
@@ -46,14 +47,14 @@ local function Update()
         end
     end
     if sold > 0 then
-        wayText:SetText(("On the way: |cffffffff%s|r  |cff888888(%d sold for %s, after the AH cut)|r")
+        wayText:SetText((L["On the way: |cffffffff%s|r  |cff888888(%d sold for %s, after the AH cut)|r"])
             :format(ns.Money(ns.AfterCut(soldValue)), sold, ns.Money(soldValue)))
     end
     wayText:SetShown(sold > 0)
     if up > 0 then
-        local text = ("Still up: |cffffffff%s|r  |cff888888(%d auction%s, %s after the AH cut if all sell)|r")
-            :format(ns.Money(upValue), up, up == 1 and "" or "s", ns.Money(ns.AfterCut(upValue)))
-        if upBidOnly > 0 then text = text .. ("  |cff888888%d bid only, counted at the bid|r"):format(upBidOnly) end
+        local text = (up == 1 and L["Still up: |cffffffff%s|r  |cff888888(%d auction, %s after the AH cut if it sells)|r"]
+            or L["Still up: |cffffffff%s|r  |cff888888(%d auctions, %s after the AH cut if all sell)|r"]):format(ns.Money(upValue), up, ns.Money(ns.AfterCut(upValue)))
+        if upBidOnly > 0 then text = text .. (L["  |cff888888%d bid only, counted at the bid|r"]):format(upBidOnly) end
         upText:SetText(text)
     end
     upText:SetShown(up > 0)

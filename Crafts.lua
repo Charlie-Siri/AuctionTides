@@ -11,6 +11,7 @@
 -- (newest last, the last 10 per item). ns.CostBasis combines buys and crafts into "what you paid" for a stack.
 local _, ns = ...
 local log = ns.Logger("Crafts")
+local L = ns.L
 
 local KEEP = 10
 local SETTLE = 1.2       -- seconds after the cast for the crafted items to reach the bags
@@ -78,7 +79,7 @@ function ns.CostBasisText(basis)
     local bits = {}
     for i, p in ipairs(basis.parts) do
         if i > 3 then bits[#bits + 1] = "..." break end
-        bits[#bits + 1] = ("%s %d at %s, %s"):format(p.kind, p.qty, ns.Money(p.unit), date("%a %d %b", p.time))
+        bits[#bits + 1] = (p.kind == "bought" and L["bought %d at %s, %s"] or L["crafted %d at %s, %s"]):format(p.qty, ns.Money(p.unit), ns.DayText(p.time, L["%d %b"]))
     end
     return table.concat(bits, "; ")
 end
@@ -86,7 +87,7 @@ end
 -- One reagent's cost to you, and where it came from.
 local function ReagentCost(itemID)
     local basis = ns.CostBasis(itemID, 1)
-    if basis then return basis.unit, basis.parts[1].kind == "bought" and "you paid" or "your craft" end
+    if basis then return basis.unit, basis.parts[1].kind == "bought" and L["you paid"] or L["your craft"] end
     local now, _, src = ns.ReagentPrice(itemID)
     return now, src
 end
@@ -130,10 +131,10 @@ local function Record(c)
         local unit, src = ReagentCost(used)
         if unit then
             cost = cost + unit * slot.qty
-            parts[#parts + 1] = ("%dx %s at %s (%s)"):format(slot.qty, ns.ItemLabel(used), ns.Money(unit), src)
+            parts[#parts + 1] = (L["%dx %s at %s (%s)"]):format(slot.qty, ns.ItemLabel(used), ns.Money(unit), src)
         else
             complete = false
-            parts[#parts + 1] = ("%dx %s (no price)"):format(slot.qty, ns.ItemLabel(used))
+            parts[#parts + 1] = (L["%dx %s (no price)"]):format(slot.qty, ns.ItemLabel(used))
         end
     end
     local made = Count(recipe.output) - c.output

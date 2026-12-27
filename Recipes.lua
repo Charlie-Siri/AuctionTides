@@ -2,6 +2,7 @@
 -- reagents in the account-wide tracked list (so an alt's crafts keep being recorded on any character).
 local _, ns = ...
 local log = ns.Logger("Recipes")
+local L = ns.L
 
 local BASIC = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
 
@@ -158,7 +159,7 @@ function ns.ScanRecipes()
         ns.RegisterTracked()
         ns.RefreshHerbBased()
         ns.InvalidateWatch()
-        ns.Print("%s: %d recipes (%d learned). Their crafts and reagents are now tracked on the AH.", profName, count, learned)
+        ns.Print(L["%s: %d recipes (%d learned). Their crafts and reagents are now tracked on the AH."], profName, count, learned)
         ns.Fire("DATA")
     end
 end

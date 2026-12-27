@@ -110,3 +110,13 @@ Similar ideas exist on CurseForge (AH Price Tracker, TreenAH, AuctionTrends, Har
 - Sandbox use case `AuctionTides/ah-price`: the Bid column before a scan ("no scan"), after a quick scan (undercut in red, cheapest in green), the row tooltip, an old price's age, scrolling, and `/tides ahprice off`.
 - Sandbox use case `VendorPrinter/scan-auctions`: VendorPrinter's Scan auctions button before the Auctions tab was opened, with the browse list's price lagging behind (`client.browseStale`) and your auctions on sale (`client.ownAuctionsListed`): the chat summary, red/green rows showing other sellers' prices, the row tooltip, a search of one item refreshing its row, and `/tides auctions`.
 - Sandbox use case `AuctionTides/deposit-totals`: the deposit line before and after a visit to the AH (learned rate and minimum), the two total lines under the Auctions tab (money on the way, what's still up) and how a sale moves an auction from one to the other.
+
+## Languages
+
+English, Spanish (Spain and Latin America) and Brazilian Portuguese, picked from the game's own language. Terms follow Blizzard's official translations. Slash commands stay the same in every language, and log lines are in English.
+
+To add or fix one, edit the files in `Locales/`: each line is the English text and its translation, and anything missing shows in English.
+
+## License
+
+MIT No Attribution (see [LICENSE](LICENSE)): use it, change it, share it, sell it. No credit needed.

@@ -1,6 +1,7 @@
 -- Tooltip: two lines on item tooltips with the item's usual price and best times to buy and sell.
 local _, ns = ...
 local log = ns.Logger("Tooltip")
+local L = ns.L
 
 local function AddLines(tooltip, itemID)
     if not (ns.db and ns.db.settings.tooltip and itemID) then return end
@@ -10,21 +11,21 @@ local function AddLines(tooltip, itemID)
         if bought then tooltip:AddLine("|cff4fc3f7Auction Tides|r " .. bought, 0.5, 0.75, 1) end
         return
     end
-    local head = ("Typical %s"):format(ns.Money(a.r.typical))
-    if a.price then head = head .. ("  ·  now %s"):format(ns.Pct(a.dev, true)) end
-    if a.action then head = head .. ("  |cffffffff%s|r"):format(a.action:upper()) end
+    local head = (L["Typical %s"]):format(ns.Money(a.r.typical))
+    if a.price then head = head .. (L["  ·  now %s"]):format(ns.Pct(a.dev, true)) end
+    if a.action then head = head .. ("  |cffffffff%s|r"):format(ns.ACTION_NAMES[a.action]) end
     if a.short then head = head .. ("  (%s)"):format(a.short) end
     tooltip:AddLine("|cff4fc3f7Auction Tides|r " .. head, 1, 1, 1)
     local bought, paid = ns.PurchaseText(itemID)
     if bought then
         tooltip:AddLine("  " .. bought, 0.5, 0.75, 1)
         if a.price then
-            tooltip:AddLine(("  Selling now: %s each after the AH cut"):format(ns.Money(ns.AfterCut(a.price) - paid)), 0.5, 0.75, 1)
+            tooltip:AddLine((L["  Selling now: %s each after the AH cut"]):format(ns.Money(ns.AfterCut(a.price) - paid)), 0.5, 0.75, 1)
         end
     end
     if a.buyCell then
-        tooltip:AddLine(("  Cheapest %s %s  ·  priciest %s %s%s"):format(ns.CellLabel(a.buyCell), ns.Pct(a.buyPct, true),
-            ns.CellLabel(a.sellCell), ns.Pct(a.sellPct, false), a.confidence == "low" and " |cff888888(early)|r" or ""), 0.8, 0.8, 0.8)
+        tooltip:AddLine((L["  Cheapest %s %s  ·  priciest %s %s"]):format(ns.CellLabel(a.buyCell), ns.Pct(a.buyPct, true),
+            ns.CellLabel(a.sellCell), ns.Pct(a.sellPct, false)) .. (a.confidence == "low" and L[" |cff888888(early)|r"] or ""), 0.8, 0.8, 0.8)
     end
 end
 

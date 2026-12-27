@@ -12,6 +12,7 @@
 -- scan comes along (full scans read every listing, so they're current too).
 local _, ns = ...
 local log = ns.Logger("AuctionsScan")
+local L = ns.L
 
 local ITEM_TIMEOUT = 5          -- seconds to wait for one item's results
 local OWNED_WAIT = 3            -- seconds to wait for the server to list your auctions
@@ -134,13 +135,13 @@ local function Summary()
     end
     log.info("Your auctions after the scan: %d undercut, %d cheapest or tied, %d only seller, %d without a price",
         under, top, alone, none)
-    local rest = top > 0 and (", %d cheapest"):format(top) or ""
-    if alone > 0 then rest = rest .. (", %d with no other seller"):format(alone) end
+    local rest = top > 0 and (L[", %d cheapest"]):format(top) or ""
+    if alone > 0 then rest = rest .. (L[", %d with no other seller"]):format(alone) end
     if under > 0 then
-        ns.Print("Your auctions: |cffff5555%d undercut|r (%s%s)%s. Red rows on the Auctions tab.", under,
+        ns.Print(L["Your auctions: |cffff5555%d undercut|r (%s%s)%s. Red rows on the Auctions tab."], under,
             table.concat(names, ", "), more and ", ..." or "", rest)
     elseif top + alone > 0 then
-        ns.Print("Your auctions: |cff55ff55none undercut|r%s.", rest)
+        ns.Print(L["Your auctions: |cff55ff55none undercut|r%s."], rest)
     end
 end
 
@@ -155,12 +156,13 @@ local function Finish(stopped, reason)
         s.found, s.empty, s.timeouts, s.waited)
     if searched > 0 then ns.RecordScan("search", searched, s.found) end
     if stopped then
-        ns.Progress.Finish("Auctions scan stopped" .. (reason and (" (" .. reason .. ")") or ""))
-        if s.manual then ns.Print("Auctions scan stopped%s.", reason and (" (" .. reason .. ")") or "") end
+        local text = reason and (L["Auctions scan stopped (%s)"]):format(L[reason]) or L["Auctions scan stopped"]
+        ns.Progress.Finish(text)
+        if s.manual then ns.Print("%s.", text) end
     else
-        ns.Progress.Finish(("Auctions scan done in %s"):format(ns.Progress.FormatDuration(seconds)))
+        ns.Progress.Finish((L["Auctions scan done in %s"]):format(ns.Progress.FormatDuration(seconds)))
         if s.timeouts > 0 then
-            ns.Print("|cffffb040Warning:|r %d item(s) got no answer and keep their old price. /tides log has details.", s.timeouts)
+            ns.Print(L["|cffffb040Warning:|r %d item(s) got no answer and keep their old price. /tides log has details."], s.timeouts)
         end
         Summary()
     end
@@ -222,15 +224,15 @@ local function Begin(entries, source, manual)
     if not ns.ahOpen then return log.info("Auctions scan dropped: the AH closed while asking for your auctions") end
     log.info("Auctions scan: %d item(s) from %s", #entries, source)
     if #entries == 0 then
-        if manual then ns.Print("You have no auctions up: nothing to scan.") end
+        if manual then ns.Print(L["You have no auctions up: nothing to scan."]) end
         return ns.Fire("STATE")
     end
     Prune()
     scan = { items = entries, index = 0, started = GetTime(), manual = manual,
         found = 0, empty = 0, timeouts = 0, waited = 0 }
-    ns.Print("Scan auctions: searching the %d items you have up, one by one...", #entries)
-    ns.Progress.Start("Scan auctions")
-    ns.Progress.Phase("live prices", #entries)
+    ns.Print(L["Scan auctions: searching the %d items you have up, one by one..."], #entries)
+    ns.Progress.Start(L["Scan auctions"])
+    ns.Progress.Phase(L["live prices"], #entries)
     NextItem()
     ns.Fire("STATE")
 end
@@ -262,7 +264,7 @@ function ns.StartAuctionsScan(manual)
     if asking then
         asking = nil
         log.info("Auctions scan stopped by you while asking for your auctions")
-        if manual then ns.Print("Auctions scan stopped.") end
+        if manual then ns.Print("%s.", L["Auctions scan stopped"]) end
         return ns.Fire("STATE")
     end
     if scan then return Finish(true, "stopped by you") end   -- clicking again stops it
@@ -270,9 +272,9 @@ function ns.StartAuctionsScan(manual)
         log.info("Auctions scan not started: %s", reason)
         if manual and chat then ns.Print(chat) end
     end
-    if not ns.ahOpen then return refuse("AH closed", "Open the Auction House first.") end
+    if not ns.ahOpen then return refuse("AH closed", L["Open the Auction House first."]) end
     if not (C_AuctionHouse.SendSearchQuery and C_AuctionHouse.MakeItemKey) then
-        return refuse("SendSearchQuery missing", "This client can't search the AH item by item.")
+        return refuse("SendSearchQuery missing", L["This client can't search the AH item by item."])
     end
     if not (C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo) then
         return Begin(RememberedEntries(), "the remembered list (this client can't list your auctions)", manual)
@@ -337,13 +339,13 @@ function AuctionTidesAPI.ScanMyAuctions()
     log.info("Auctions scan requested by another addon")
     ns.SafeCall("ScanMyAuctions", ns.StartAuctionsScan, true)
 end
--- Button text, whether it can be clicked, and a tooltip line.
+-- Button text, whether it can be clicked, a tooltip line, and whether our scan is running.
 function AuctionTidesAPI.MyAuctionsScanState()
-    if asking then return "Stop (asking)", true, "Asking the server for your auctions. Click to stop." end
+    if asking then return L["Stop (asking)"], true, L["Asking the server for your auctions. Click to stop."], true end
     if scan then
-        return ("Stop %d/%d"):format(math.max(scan.index - 1, 0), #scan.items), true,
-            "Searching the items you have up, one by one. Click to stop."
+        return (L["Stop %d/%d"]):format(math.max(scan.index - 1, 0), #scan.items), true,
+            L["Searching the items you have up, one by one. Click to stop."], true
     end
-    local tip = "Searches each item you have up, live (like clicking it in the AH), so the Auctions tab's AH Price column shows the cheapest price from someone else: red when it's below yours. About 2 s per item, no cooldown."
-    return "Scan auctions", ns.ahOpen == true, tip
+    local tip = L["Searches each item you have up, live (like clicking it in the AH), so the Auctions tab's AH Price column shows the cheapest price from someone else: red when it's below yours. About 2 s per item, no cooldown."]
+    return L["Scan auctions"], ns.ahOpen == true, tip
 end

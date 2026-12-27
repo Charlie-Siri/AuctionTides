@@ -27,7 +27,7 @@ function print() end
 local function R(output, reagent) return { output = output, learned = false, reagents = { { ids = { reagent }, qty = 1 } } } end
 AuctionTidesCharDB = { professions = { Tailoring = { recipes = { [50] = R(5, 4), [40] = R(4, 1), [60] = R(6, 2) } } } }
 local ns = {}
-for _, f in ipairs({ "Log.lua", "Core.lua", "History.lua", "MarketShift.lua", "Recipes.lua", "Watch.lua", "Analysis.lua" }) do
+for _, f in ipairs({ "Log.lua", "Locale.lua", "Core.lua", "History.lua", "MarketShift.lua", "Recipes.lua", "Watch.lua", "Analysis.lua" }) do
     assert(loadfile(dir .. "/" .. f))("AuctionTides", ns)
 end
 for _, f in ipairs(frames) do if f.scripts.OnEvent then f.scripts.OnEvent(f, "ADDON_LOADED", "AuctionTides") end end

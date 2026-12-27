@@ -7,6 +7,7 @@
 -- has been quiet for a moment; results that aren't ours are never read as ours.
 local _, ns = ...
 local log = ns.Logger("Scan")
+local L = ns.L
 
 local FULL_THROTTLE = 15 * 60   -- the server allows one full scan per 15 minutes
 local FULL_TIMEOUT = 90
@@ -33,11 +34,11 @@ function ns.IsFullScanning() return replicate ~= nil end
 function ns.IsQuickScanning() return quick ~= nil end
 
 function ns.ScanStatus()
-    if replicate == "waiting" then return "Full scan: waiting for the server" end
-    if replicate then return "Reading full scan" end
+    if replicate == "waiting" then return L["Full scan: waiting for the server"] end
+    if replicate then return L["Reading full scan"] end
     if quick then
-        if quick.waiting then return "Quick scan: waiting for other AH searches" end
-        return ("Quick scan %d/%d"):format(math.min((quick.batch - 1) * BATCH_SIZE, #quick.items), #quick.items)
+        if quick.waiting then return L["Quick scan: waiting for other AH searches"] end
+        return (L["Quick scan %d/%d"]):format(math.min((quick.batch - 1) * BATCH_SIZE, #quick.items), #quick.items)
     end
     return nil
 end
@@ -64,29 +65,29 @@ function ns.StartFullScan(manual)
         if manual and chat then ns.Print(chat) end
     end
     if not (C_AuctionHouse and C_AuctionHouse.ReplicateItems) then
-        return refuse("ReplicateItems missing", "This client has no full AH scan. /tides scan checks just your items.")
+        return refuse("ReplicateItems missing", L["This client has no full AH scan. /tides scan checks just your items."])
     end
-    if not ns.ahOpen then return refuse("AH closed", "Open the Auction House first.") end
-    if replicate then return refuse("full scan already " .. replicate, "A full scan is already running.") end
-    if quick then return refuse("quick scan running", "A quick scan is running; try again when it's done.") end
+    if not ns.ahOpen then return refuse("AH closed", L["Open the Auction House first."]) end
+    if replicate then return refuse("full scan already " .. replicate, L["A full scan is already running."]) end
+    if quick then return refuse("quick scan running", L["A quick scan is running; try again when it's done."]) end
     local cd = ns.FullCooldown()
     if cd > 0 then
-        return refuse(("cooldown %ds"):format(cd), ("Next full scan in %d:%02d. /tides scan checks just your items (no cooldown)."):format(
+        return refuse(("cooldown %ds"):format(cd), (L["Next full scan in %d:%02d. /tides scan checks just your items (no cooldown)."]):format(
             math.floor(cd / 60), cd % 60))
     end
     ns.db.fullRequested = time()
     replicate = "waiting"
     log.info("Full scan requested (%s)", manual and "manual" or "auto")
-    ns.Print("Full AH scan requested...")
-    ns.Progress.Start("Full AH scan")
-    ns.Progress.Phase("downloading", 0, "waiting for server")
+    ns.Print(L["Full AH scan requested..."])
+    ns.Progress.Start(L["Full AH scan"])
+    ns.Progress.Phase(L["downloading"], 0, L["waiting for server"])
     ns.OurAHCall(C_AuctionHouse.ReplicateItems)
     ns.After(FULL_TIMEOUT, "FullTimeout", function()
         if replicate == "waiting" then
             replicate = nil
             log.warn("Full scan: no REPLICATE_ITEM_LIST_UPDATE within %ds", FULL_TIMEOUT)
-            ns.Progress.Finish("Full scan: no answer from the server")
-            ns.Print("The AH sent no scan data. /tides scan checks just your items.")
+            ns.Progress.Finish(L["Full scan: no answer from the server"])
+            ns.Print(L["The AH sent no scan data. /tides scan checks just your items."])
             ns.Fire("STATE")
         end
     end)
@@ -99,8 +100,8 @@ local function ReadReplicate(ours)
     local total = C_AuctionHouse.GetNumReplicateItems() or 0
     local byItem, index, skipped = {}, 0, 0
     log.info("Reading full scan (%s): %d listings, chunks of %d", ours and "ours" or "another addon's", total, CHUNK)
-    if not ns.Progress.IsActive() then ns.Progress.Start("Full AH scan") end
-    ns.Progress.Phase("reading listings", total)
+    if not ns.Progress.IsActive() then ns.Progress.Start(L["Full AH scan"]) end
+    ns.Progress.Phase(L["reading listings"], total)
 
     local function finish()
         local hour, recorded, depthCount = ns.HourNow(), 0, 0
@@ -123,8 +124,8 @@ local function ReadReplicate(ours)
         replicate, lastRead = nil, GetTime()
         log.info("Full scan read in %.1fs: %d listings (%d skipped), %d items recorded (%d with %d+ units), %d tracked items not listed",
             GetTime() - started, total, skipped, recorded, depthCount, ns.DEPTH, unlisted)
-        ns.Progress.Finish(("Full scan: %d items recorded"):format(recorded))
-        ns.Print("Recorded prices of %d items from the full AH scan (%d tracked items not listed).", recorded, unlisted)
+        ns.Progress.Finish((L["Full scan: %d items recorded"]):format(recorded))
+        ns.Print(L["Recorded prices of %d items from the full AH scan (%d tracked items not listed)."], recorded, unlisted)
         ns.RecordScan("full", recorded + unlisted, recorded)
         ns.Fire("STATE")
     end
@@ -182,13 +183,14 @@ local function FinishQuick(stopped, reason)
         stopped and "stopped" or "finished", reason and (" (" .. reason .. ")") or "", seconds, #q.items, #q.batches,
         q.listed, q.unlisted, q.timeouts, q.foreign, q.overlaps, q.waited)
     if stopped then
-        ns.Progress.Finish("Quick scan stopped" .. (reason and (" (" .. reason .. ")") or ""))
-        if q.manual then ns.Print("Quick scan stopped%s.", reason and (" (" .. reason .. ")") or "") end
+        local text = reason and (L["Quick scan stopped (%s)"]):format(L[reason]) or L["Quick scan stopped"]
+        ns.Progress.Finish(text)
+        if q.manual then ns.Print("%s.", text) end
     else
-        ns.Progress.Finish(("Quick scan done in %s"):format(ns.Progress.FormatDuration(seconds)))
-        ns.Print("Quick scan done in %s: %d items, %d found.", ns.Progress.FormatDuration(seconds), #q.items, q.listed)
+        ns.Progress.Finish((L["Quick scan done in %s"]):format(ns.Progress.FormatDuration(seconds)))
+        ns.Print(L["Quick scan done in %s: %d items, %d found."], ns.Progress.FormatDuration(seconds), #q.items, q.listed)
         if q.timeouts > 0 then
-            ns.Print("|cffffb040Warning:|r %d batch(es) got no answer; those items have no sample this time. /tides log has details.", q.timeouts)
+            ns.Print(L["|cffffb040Warning:|r %d batch(es) got no answer; those items have no sample this time. /tides log has details."], q.timeouts)
         end
     end
     if q.listed > 0 then ns.RecordScan("quick", q.listed, q.listed) end
@@ -247,14 +249,14 @@ local function WhenQuiet(fn)
             if busy and not q.waiting and GetTime() - waitStart > 1 then
                 q.waiting = true
                 log.info("Quick scan waiting: another addon or you are searching the AH")
-                ns.Progress.Phase("waiting for other AH searches", 0, "waiting")
+                ns.Progress.Phase(L["waiting for other AH searches"], 0, "waiting")
                 ns.Fire("STATE")
             end
             return ns.After(0.25, "QuietWait", try)
         end
         if q.waiting then
             q.waiting = false
-            ns.Progress.Phase("prices", #q.items)
+            ns.Progress.Phase(L["prices"], #q.items)
             ns.Progress.Update(math.min((q.batch - 1) * BATCH_SIZE, #q.items), #q.items)
         end
         q.waited = q.waited + (GetTime() - waitStart)
@@ -291,18 +293,18 @@ function ns.StartQuickScan(manual)
     end
     local AH = C_AuctionHouse
     if not (AH and AH.SearchForItemKeys and AH.GetBrowseResults and AH.MakeItemKey) then
-        return refuse("SearchForItemKeys/GetBrowseResults missing", "This client can't search several items at once; use /tides full.")
+        return refuse("SearchForItemKeys/GetBrowseResults missing", L["This client can't search several items at once; use /tides full."])
     end
     if quick then
         if manual then FinishQuick(true, "stopped by you") end   -- running it again stops it
         return
     end
-    if not ns.ahOpen then return refuse("AH closed", "Open the Auction House first.") end
-    if replicate then return refuse("full scan " .. replicate, "A full scan is running; it covers every item.") end
+    if not ns.ahOpen then return refuse("AH closed", L["Open the Auction House first."]) end
+    if replicate then return refuse("full scan " .. replicate, L["A full scan is running; it covers every item."]) end
     local items = ns.ScanList()
     if #items == 0 then
         return refuse("nothing tracked yet",
-            "Nothing to scan yet: open your profession windows (or /tides full once) so I know which items to follow.")
+            L["Nothing to scan yet: open your profession windows (or /tides full once) so I know which items to follow."])
     end
     quick = { items = items, batches = {}, batch = 1, retries = 0, started = GetTime(), manual = manual,
         listed = 0, unlisted = 0, timeouts = 0, foreign = 0, overlaps = 0, waited = 0 }
@@ -312,9 +314,9 @@ function ns.StartQuickScan(manual)
         quick.batches[#quick.batches + 1] = batch
     end
     log.info("Quick scan started (%s): %d items in %d batches", manual and "manual" or "auto", #items, #quick.batches)
-    ns.Print("Quick scan of %d items...", #items)
-    ns.Progress.Start("Quick scan")
-    ns.Progress.Phase("prices", #items)
+    ns.Print(L["Quick scan of %d items..."], #items)
+    ns.Progress.Start(L["Quick scan"])
+    ns.Progress.Phase(L["prices"], #items)
     SendBatch(false)
     ns.Fire("STATE")
 end
@@ -465,10 +467,10 @@ local function ScanWanted()
 end
 
 local function AgeText(age)
-    if not age then return "no scan yet" end
-    if age < 3600 then return ("prices %d min old"):format(math.floor(age / 60)) end
-    if age < 2 * 86400 then return ("prices %d h old"):format(math.floor(age / 3600)) end
-    return ("prices %d days old"):format(math.floor(age / 86400))
+    if not age then return L["no scan yet"] end
+    if age < 3600 then return (L["prices %d min old"]):format(math.floor(age / 60)) end
+    if age < 2 * 86400 then return (L["prices %d h old"]):format(math.floor(age / 3600)) end
+    return (L["prices %d days old"]):format(math.floor(age / 86400))
 end
 
 -- Settings "scanOnOpen": "ask" (the shared AHScanAsk prompt), "auto" (scan right away, as autoFull/autoScan
@@ -477,16 +479,16 @@ local function AskToScan()
     local full, stale, age = ScanWanted()
     local offers = {}
     if full then
-        offers[#offers + 1] = { kind = "full", label = "Full scan", run = function()
+        offers[#offers + 1] = { kind = "full", label = L["Full scan"], run = function()
             log.info("Prompt: full scan picked")
             ns.StartFullScan(true)
         end }
     end
     if stale then
-        offers[#offers + 1] = { kind = "quick", label = "Quick scan", run = function()
+        offers[#offers + 1] = { kind = "quick", label = L["Quick scan"], run = function()
             log.info("Prompt: quick scan picked")
             ns.StartQuickScan(true)
-        end, tip = "Just your tracked items: a few seconds, no cooldown." }
+        end, tip = L["Just your tracked items: a few seconds, no cooldown."] }
     end
     if #offers == 0 then
         log.info("Scan prompt: nothing to offer (full scan on cooldown %ds, %s)", ns.FullCooldown(), AgeText(age))

@@ -3,6 +3,7 @@
 -- trend line, and the verdict: will it go up again after you buy?
 local _, ns = ...
 local log = ns.Logger("UI")
+local L = ns.L
 
 local W, H = 860, 540
 local LIST_W = 470
@@ -13,16 +14,16 @@ local CHART_BUCKET = 4        -- hours per chart point (median of the samples in
 local CHART_LEFT = 50         -- room for the price labels
 
 local TABS = {
-    { key = "now", label = "Now", tip = "What to buy, sell and craft this hour, and what's coming up in the next 24 hours." },
-    { key = "reagents", label = "Reagents", tip = "Gathered and farmed materials, and every reagent your recipes use." },
-    { key = "crafts", label = "Crafts", tip = "What your recipes make: margin now, and when they sell best." },
-    { key = "patterns", label = "Patterns", tip = "Day x time patterns pooled over whole groups (all Herbs, all your Alchemy crafts...)." },
+    { key = "now", label = L["Now"], tip = L["What to buy, sell and craft this hour, and what's coming up in the next 24 hours."] },
+    { key = "reagents", label = L["Reagents"], tip = L["Gathered and farmed materials, and every reagent your recipes use."] },
+    { key = "crafts", label = L["Crafts"], tip = L["What your recipes make: margin now, and when they sell best."] },
+    { key = "patterns", label = L["Patterns"], tip = L["Day x time patterns pooled over whole groups (all Herbs, all your Alchemy crafts...)."] },
 }
 local HEADERS = {
-    now = { "Item", "Price", "vs usual", "Why / when" },
-    reagents = { "Reagent", "Typical", "Now", "Cheapest time" },
-    crafts = { "Craft", "Margin now", "Now", "Best time to sell" },
-    patterns = { "Group", "Items", "Swing", "Cheapest time" },
+    now = { L["Item"], L["Price"], L["vs usual"], L["Why / when"] },
+    reagents = { L["Reagent"], L["Typical"], L["Now"], L["Cheapest time"] },
+    crafts = { L["Craft"], L["Margin now"], L["Now"], L["Best time to sell"] },
+    patterns = { L["Group"], L["Items"], L["Swing"], L["Cheapest time"] },
 }
 -- Column anchors inside a list row (x from the row's left edge).
 local C1_RIGHT, C1_W = 300, 92
@@ -125,8 +126,8 @@ local function CreateRow(i)
             GameTooltip:AddLine(d.header or d.name)
             if d.tip then GameTooltip:AddLine(d.tip, 1, 1, 1, true) end
             if d.collapseKey then
-                GameTooltip:AddLine(("Click to %s this section. Right-click: every section in this tab."):format(
-                    d.folded and "open" or "fold"), 0.5, 0.8, 1, true)
+                GameTooltip:AddLine(d.folded and L["Click to open this section. Right-click: every section in this tab."]
+                    or L["Click to fold this section. Right-click: every section in this tab."], 0.5, 0.8, 1, true)
             end
             GameTooltip:Show()
         end
@@ -234,13 +235,13 @@ end
 
 local function AgeText(seconds)
     local h = seconds / 3600
-    if h < 1 then return ("%d min"):format(math.max(1, math.floor(seconds / 60))) end
+    if h < 1 then return (L["%d min"]):format(math.max(1, math.floor(seconds / 60))) end
     if h < 48 then return ("%d h"):format(math.floor(h)) end
-    return ("%d days"):format(math.floor(h / 24))
+    return (L["%d days"]):format(math.floor(h / 24))
 end
 
 local function CellPct(cell, pct, goodWhenNegative)
-    if not cell then return Gray("not enough data") end
+    if not cell then return Gray(L["not enough data"]) end
     return ("%s %s"):format(ns.CellLabel(cell), ns.Pct(pct, goodWhenNegative))
 end
 
@@ -252,20 +253,19 @@ local function BuildNow()
     local stale = not age or age > ns.FRESH_HOURS * 3600
     if stale then
         rowData[#rowData + 1] = { wide = true,
-            name = "|cffffd040" .. (age and ("Prices are %s old: click to scan for what to buy now."):format(AgeText(age))
-                or "No scan yet: click to scan for what to buy now.") .. "|r",
-            tip = ("Buy now, Cheap but wait and Selling high only use prices from the last %d hours%s. "):format(ns.FRESH_HOURS,
-                last and (", and your newest scan was " .. date("%a %H:%M", last[1])) or "")
-                .. "Click for a quick scan (your tracked items, a few seconds) while the Auction House is open, "
-                .. "or pick a scan when it asks as you open the AH.",
+            name = "|cffffd040" .. (age and (L["Prices are %s old: click to scan for what to buy now."]):format(AgeText(age))
+                or L["No scan yet: click to scan for what to buy now."]) .. "|r",
+            tip = (L["Buy now, Cheap but wait and Selling high only use prices from the last %d hours. "]):format(ns.FRESH_HOURS)
+                .. (last and (L["Your newest scan: %s. "]):format(ns.DayText(last[1], "%H:%M")) or "")
+                .. L["Click for a quick scan (your tracked items, a few seconds) while the Auction House is open, or pick a scan when it asks as you open the AH."],
             action = function() ns.StartQuickScan(true) end }
     end
-    local staleEmpty = stale and "nothing yet: no fresh prices (scan at the AH)" or nil
+    local staleEmpty = stale and L["nothing yet: no fresh prices (scan at the AH)"] or nil
     local function section(key, title, entries, tip, fill, opts)
         opts = opts or {}
         if not SectionHeader(key, ("%s (%d)"):format(title, #entries), tip) then return end
         if #entries == 0 then
-            rowData[#rowData + 1] = { name = Gray("  " .. (opts.empty or "nothing right now")), wide = true }
+            rowData[#rowData + 1] = { name = Gray("  " .. (opts.empty or L["nothing right now"])), wide = true }
         end
         local list = {}
         for _, e in ipairs(entries) do
@@ -287,108 +287,100 @@ local function BuildNow()
     local function fillYours(d, e)
         local a = e.a
         d.name = ns.ItemLink(e.itemID) .. Gray(" x" .. e.have)
-        d.c1 = a.unlisted and not a.price and Gray("none listed") or ns.Money(e.price)
+        d.c1 = a.unlisted and not a.price and Gray(L["none listed"]) or ns.Money(e.price)
         -- Bought or crafted: % vs what you paid (after the AH cut). Otherwise: % vs usual.
         if e.basis then d.c2 = ns.Pct(e.profitPct, false)
         else d.c2 = (a.dev or a.nowPct) and ns.Pct(a.dev or a.nowPct, false) or "" end
         d.s1 = not (a.unlisted and not a.price) and e.price or nil
         d.s2 = e.basis and e.profitPct or a.dev or a.nowPct
         d.c3 = (e.color or "") .. e.why .. (e.color and "|r" or "")
-        local tip = { ("You have %s."):format(ns.HaveText(e)) }
+        local tip = { (L["You have %s."]):format(ns.HaveText(e)) }
         for _, line in ipairs(e.tip) do tip[#tip + 1] = line end
-        tip[#tip + 1] = ("Selling all %d now: about %s after the 5%% AH cut."):format(e.have, ns.Money(e.total))
+        tip[#tip + 1] = (L["Selling all %d now: about %s after the 5%% AH cut."]):format(e.have, ns.Money(e.total))
         if a.trend then tip[#tip + 1] = Gray(ns.TrendText(a.trend) .. ".") end
         d.tip = table.concat(tip, "\n")
     end
-    local bankNote = ns.BankSeen() and (" Bank as of your last visit, %s."):format(date("%a %d %b %H:%M", ns.BankSeen()))
-        or " Open your bank once so what's in it counts too."
+    local bankNote = ns.BankSeen() and (L[" Bank as of your last visit, %s."]):format(ns.DayText(ns.BankSeen(), L["%d %b"] .. " %H:%M"))
+        or L[" Open your bank once so what's in it counts too."]
     local hidden = {}
-    if yours.noData > 0 then hidden[#hidden + 1] = ("%d without a recent price (a full scan records them)"):format(yours.noData) end
-    if yours.vendor > 0 then hidden[#hidden + 1] = ("%d the vendor pays more for"):format(yours.vendor) end
+    if yours.noData > 0 then hidden[#hidden + 1] = (L["%d without a recent price (a full scan records them)"]):format(yours.noData) end
+    if yours.vendor > 0 then hidden[#hidden + 1] = (L["%d the vendor pays more for"]):format(yours.vendor) end
     if #yours.under > 0 then
         local names = {}
-        for i = 1, math.min(3, #yours.under) do names[i] = ns.ItemName(yours.under[i].itemID) or ("item " .. yours.under[i].itemID) end
-        hidden[#hidden + 1] = ("%d under what you paid (%s%s)"):format(#yours.under, table.concat(names, ", "),
+        for i = 1, math.min(3, #yours.under) do names[i] = ns.ItemName(yours.under[i].itemID) or (L["item %d"]):format(yours.under[i].itemID) end
+        hidden[#hidden + 1] = (L["%d under what you paid (%s%s)"]):format(#yours.under, table.concat(names, ", "),
             #yours.under > 3 and ", ..." or "")
     end
-    local after = #hidden > 0 and { { name = Gray("  Not listed: " .. table.concat(hidden, ", ")), wide = true } } or nil
-    section("yours", "|cff40ff40Time to sell: yours|r", yours.now, "Tradable items in your bags and bank worth selling now. Items you bought "
-        .. "on the AH or crafted: when selling now beats what you paid, after the 5% AH cut (the % column is the profit). "
-        .. "Looted or gathered items (nothing paid): above usual, nobody else selling, the market falling, or no better time "
-        .. "this week. Price = now, each; Gray x20 = how many you have." .. bankNote, fillYours, { after = after })
+    local after = #hidden > 0 and { { name = Gray((L["  Not listed: %s"]):format(table.concat(hidden, ", "))), wide = true } } or nil
+    section("yours", L["|cff40ff40Time to sell: yours|r"], yours.now, L["Tradable items in your bags and bank worth selling now. Items you bought on the AH or crafted: when selling now beats what you paid, after the 5% AH cut (the % column is the profit). Looted or gathered items (nothing paid): above usual, nobody else selling, the market falling, or no better time this week. Price = now, each; Gray x20 = how many you have."] .. bankNote, fillYours, { after = after })
     if #yours.later > 0 then
-        section("later", "|cff80c0ffYours: sell later|r", yours.later, "Items you bought or crafted that sell for less than you paid right now, "
-            .. "but should beat it later this week; and looted or gathered items that should sell for at least 3% more later "
-            .. "this week (after the AH cut). Come back then.", fillYours)
+        section("later", L["|cff80c0ffYours: sell later|r"], yours.later, L["Items you bought or crafted that sell for less than you paid right now, but should beat it later this week; and looted or gathered items that should sell for at least 3% more later this week (after the AH cut). Come back then."], fillYours)
     end
-    section("buy", "|cff40ff40Buy now|r", now.buy, "Fresh prices clearly below where the item's trend says they should be (or its usual cheapest hour). "
-        .. "Green \"rebounds\": earlier dips like this went up again, or the trend is rising. Yellow \"unproven\": no record yet.",
+    section("buy", L["|cff40ff40Buy now|r"], now.buy, L["Fresh prices clearly below where the item's trend says they should be (or its usual cheapest hour). Green \"rebounds\": earlier dips like this went up again, or the trend is rising. Yellow \"unproven\": no record yet."],
         function(d, e)
             local a = e.a
             local price = a.price or a.expected
             d.c1 = ns.Money(price)
             d.c2 = ns.Pct(a.dev or a.nowPct, true)
             d.s1, d.s2 = price, a.dev or a.nowPct
-            local tip = { ("Buy: %s."):format(a.reason) }
+            local tip = { (L["Buy: %s."]):format(a.reason) }
             if a.evidence then tip[#tip + 1] = a.evidence:gsub("^%l", string.upper) .. "." end
             -- When to come back and sell: the best slot within a week, after the dip has had time to recover.
             local plan, hold = ns.BuySellPlan(a)
             local gain = plan and price and ns.AfterCut(plan.price) - price
             if gain and gain > 0 then
-                d.c3 = (SIGNAL[a.signal] or "") .. "sell " .. ns.CellLabel(plan.cell) .. "|r"
+                d.c3 = (SIGNAL[a.signal] or "") .. (L["sell %s"]):format(ns.CellLabel(plan.cell)) .. "|r"
                 d.s3 = plan.hours   -- soonest sale first
-                tip[#tip + 1] = ("Come back to sell: %s, %s. Expected about %s (%s vs today), %s each after the AH cut."):format(
+                tip[#tip + 1] = (L["Come back to sell: %s, %s. Expected about %s (%s vs today), %s each after the AH cut."]):format(
                     ns.CellLabel(plan.cell, true), ns.InText(plan.hours), ns.Money(plan.price), ns.Pct(plan.price / price - 1, false),
                     ns.Money(gain))
                 if a.r.dips.recoverHours then
-                    tip[#tip + 1] = Gray(("Earlier dips took about %s to recover."):format(ns.InText(math.floor(a.r.dips.recoverHours + 0.5)):gsub("^in ", "")))
+                    tip[#tip + 1] = Gray((L["Earlier dips took about %s to recover."]):format(ns.HoursText(math.floor(a.r.dips.recoverHours + 0.5))))
                 end
             elseif plan then
-                d.c3 = Gray("to use, not resell")
-                tip[#tip + 1] = ("No time in the next week is expected to beat today's price after the 5%% AH cut: buy it to use, not to resell (best: %s, ~%s)."):format(
+                d.c3 = Gray(L["to use, not resell"])
+                tip[#tip + 1] = (L["No time in the next week is expected to beat today's price after the 5%% AH cut: buy it to use, not to resell (best: %s, ~%s)."]):format(
                     ns.CellLabel(plan.cell, true), ns.Money(plan.price))
             else
-                d.c3 = Signal(a, a.seasonal and "usual low time" or "below usual")
-                tip[#tip + 1] = Gray("No day/time pattern yet, so no sell time to suggest.")
+                d.c3 = Signal(a, a.seasonal and L["usual low time"] or L["below usual"])
+                tip[#tip + 1] = Gray(L["No day/time pattern yet, so no sell time to suggest."])
             end
             d.tip = table.concat(tip, "\n")
         end, { empty = staleEmpty })
-    section("wait", "|cffff6060Cheap, but wait|r", now.wait, "Below usual, but the price is falling (or earlier dips like this kept going): "
-        .. "it will likely be cheaper later. Not a buy yet.",
+    section("wait", L["|cffff6060Cheap, but wait|r"], now.wait, L["Below usual, but the price is falling (or earlier dips like this kept going): it will likely be cheaper later. Not a buy yet."],
         function(d, e)
             local a = e.a
             d.c1 = ns.Money(a.price or a.expected)
             d.c2 = Gray(("%+.0f%%"):format((a.dev or a.nowPct or 0) * 100))   -- cheap, but not good news
             d.s1, d.s2 = a.price or a.expected, a.dev or a.nowPct
-            d.c3 = Signal(a, "falling")
-            d.tip = ("Wait: %s, but %s."):format(a.reason, a.evidence or "")
+            d.c3 = Signal(a, L["falling"])
+            d.tip = (L["Wait: %s, but %s."]):format(a.reason, a.evidence or "")
         end, { empty = staleEmpty })
-    section("sell", "|cffffd040Selling high|r", now.sell, "Tracked items with fresh prices clearly above usual, nobody selling, or the hour "
-        .. "it usually sells highest, whether you have any or not (craft them, or farm them).",
+    section("sell", L["|cffffd040Selling high|r"], now.sell, L["Tracked items with fresh prices clearly above usual, nobody selling, or the hour it usually sells highest, whether you have any or not (craft them, or farm them)."],
         function(d, e)
             local a = e.a
-            d.c1 = a.unlisted and Gray("none listed") or ns.Money(a.price or a.expected)
+            d.c1 = a.unlisted and Gray(L["none listed"]) or ns.Money(a.price or a.expected)
             d.c2 = a.unlisted and "" or ns.Pct(a.dev or a.nowPct, false)
             d.s1 = not a.unlisted and (a.price or a.expected) or nil
             d.s2 = not a.unlisted and (a.dev or a.nowPct) or nil
-            d.c3 = a.unlisted and "no competition" or Signal(a, a.seasonal and "usual high time" or "above usual")
-            d.tip = "Sell: " .. a.reason .. (a.evidence and (".\n" .. a.evidence:gsub("^%l", string.upper) .. ".") or "")
+            d.c3 = a.unlisted and L["no competition"] or Signal(a, a.seasonal and L["usual high time"] or L["above usual"])
+            d.tip = (L["Sell: %s"]):format(a.reason) .. (a.evidence and (".\n" .. a.evidence:gsub("^%l", string.upper) .. ".") or "")
         end, { empty = staleEmpty })
-    section("craft", "|cff80c0ffCraft and sell now|r", now.craft, "Your recipes whose sale (after the 5% AH cut) beats the reagent cost right now.",
+    section("craft", L["|cff80c0ffCraft and sell now|r"], now.craft, L["Your recipes whose sale (after the 5% AH cut) beats the reagent cost right now."],
         function(d, e)
             d.c1 = ns.Money(e.m.marginNow)
             d.c2 = e.m.cost and e.m.cost > 0 and ns.Pct(e.m.marginNow / e.m.cost, false) or ""
             d.s1, d.s2 = e.m.marginNow, e.m.cost and e.m.cost > 0 and e.m.marginNow / e.m.cost or nil
-            d.c3 = e.a and e.a.sellCell and ("best " .. ns.CellLabel(e.a.sellCell)) or ""
-            d.tip = ("Margin per craft now; reagents %s, sale %s."):format(ns.Money(e.m.cost), ns.Money(e.m.saleNow))
+            d.c3 = e.a and e.a.sellCell and (L["best %s"]):format(ns.CellLabel(e.a.sellCell)) or ""
+            d.tip = (L["Margin per craft now; reagents %s, sale %s."]):format(ns.Money(e.m.cost), ns.Money(e.m.saleNow))
         end)
-    section("soon", "Coming up (24 h)", now.soon, "Items whose usual cheapest / most expensive time starts within a day.",
+    section("soon", L["Coming up (24 h)"], now.soon, L["Items whose usual cheapest / most expensive time starts within a day."],
         function(d, e)
             d.c1 = ns.Money(e.a.r.typical * (1 + e.pct))
             d.c2 = ns.Pct(e.pct, e.kind == "buy")
             d.s1, d.s2, d.s3 = e.a.r.typical * (1 + e.pct), e.pct, e.hours
-            d.c3 = ("%s in %dh"):format(e.kind == "buy" and "|cff40ff40buy|r" or "|cffffd040sell|r", e.hours)
-            d.tip = ("Usually %s %s (%s)."):format(e.kind == "buy" and "cheapest" or "most expensive", ns.CellLabel(e.cell, true),
+            d.c3 = (e.kind == "buy" and L["|cff40ff40buy|r in %dh"] or L["|cffffd040sell|r in %dh"]):format(e.hours)
+            d.tip = (e.kind == "buy" and L["Usually cheapest: %s (%s)."] or L["Usually most expensive: %s (%s)."]):format(ns.CellLabel(e.cell, true),
                 ns.Pct(e.pct, e.kind == "buy"))
         end)
 end
@@ -405,22 +397,22 @@ local function BuildItems(category)
     for _, group in ipairs(order) do
         local list = groups[group]
         SortByName(list)
-        local open = SectionHeader(group, ("%s (%d)"):format(group, #list))
+        local open = SectionHeader(group, ("%s (%d)"):format(L[group], #list))
         local section = {}
         for _, id in ipairs(open and list or {}) do
             local a = ns.Advice(id)
             local d = { itemID = id }
             if not a or not a.r.typical then
-                d.c1 = Gray(a and "never listed" or "no data yet")
+                d.c1 = Gray(a and L["never listed"] or L["no data yet"])
             elseif category == "reagent" then
                 d.c1 = ns.Money(a.r.typical)
-                d.c2 = a.price and ns.Pct(a.dev, true) or (a.unlisted and Gray("none") or Gray("-"))
+                d.c2 = a.price and ns.Pct(a.dev, true) or (a.unlisted and Gray(L["none"]) or Gray("-"))
                 d.c3 = CellPct(a.buyCell, a.buyPct, true)
                 d.s1, d.s2, d.s3 = a.r.typical, a.price and a.dev or nil, a.buyCell and a.buyPct or nil
             else
                 local m = ns.CraftMargin(id)
-                d.c1 = m and m.marginNow and ns.Money(m.marginNow) or Gray(m and "missing prices" or "-")
-                d.c2 = a.price and ns.Pct(a.dev, false) or (a.unlisted and Gray("none") or Gray("-"))
+                d.c1 = m and m.marginNow and ns.Money(m.marginNow) or Gray(m and L["missing prices"] or "-")
+                d.c2 = a.price and ns.Pct(a.dev, false) or (a.unlisted and Gray(L["none"]) or Gray("-"))
                 d.c3 = CellPct(a.sellCell, a.sellPct, false)
                 d.s1, d.s2, d.s3 = m and m.marginNow, a.price and a.dev or nil, a.sellCell and a.sellPct or nil
             end
@@ -452,23 +444,23 @@ local function BuildPatterns()
         counts[cat] = (counts[cat] or 0) + 1
     end
     for _, cat in ipairs({ "reagent", "craft" }) do
-        if SectionHeader(cat, cat == "reagent" and "Reagents" or "Crafts") then
+        if SectionHeader(cat, cat == "reagent" and L["Reagents"] or L["Crafts"]) then
         local cells = ns.CategoryPattern(cat)
         local key = "all:" .. cat
         local minC, minPct, swing = GroupSummary(cells or {})
-        rowData[#rowData + 1] = { groupKey = key, name = "|cffffffffAll " .. (cat == "reagent" and "reagents" or "crafts") .. "|r",
+        rowData[#rowData + 1] = { groupKey = key, name = "|cffffffff" .. (cat == "reagent" and L["All reagents"] or L["All crafts"]) .. "|r",
             c1 = tostring(counts[cat] or 0), c2 = swing and ("%.0f%%"):format(swing * 100) or Gray("-"), c3 = CellPct(minC, minPct, true),
-            tip = "Every item of this kind pooled together: the most data, the broadest pattern." }
+            tip = L["Every item of this kind pooled together: the most data, the broadest pattern."] }
         local section = {}
         for _, gkey in ipairs(ns.GroupKeys()) do
             local group, gcat = GroupName(gkey)
             if gcat == cat then
                 local gcells = ns.GroupPatternByKey(gkey)
                 local gminC, gminPct, gswing = GroupSummary(gcells or {})
-                section[#section + 1] = { groupKey = gkey, name = "  " .. group, c1 = tostring(counts[gkey] or 0),
+                section[#section + 1] = { groupKey = gkey, name = "  " .. L[group], c1 = tostring(counts[gkey] or 0),
                     c2 = gswing and ("%.0f%%"):format(gswing * 100) or Gray("-"), c3 = CellPct(gminC, gminPct, true),
                     s1 = counts[gkey] or 0, s2 = gswing, s3 = gminC and gminPct or nil,
-                    tip = "Swing: how much prices move between the cheapest and most expensive time of the week." }
+                    tip = L["Swing: how much prices move between the cheapest and most expensive time of the week."] }
             end
         end
         for _, d in ipairs(SortSection(section)) do rowData[#rowData + 1] = d end
@@ -487,7 +479,7 @@ local function PctColor(pct, faded)
     return 0.25 + 0.6 * k, 0.2, 0.15, a                                           -- pricier: red
 end
 
-local PATTERN_LEGEND = "|cff40c040green|r cheaper than usual (buy)  ·  |cffd04040red|r pricier (sell)  ·  faded = from its group  ·  |cffffd933box|r = now"
+local PATTERN_LEGEND = L["|cff40c040green|r cheaper than usual (buy)  ·  |cffd04040red|r pricier (sell)  ·  faded = from its group  ·  |cffffd933box|r = now"]
 local TREND_COLOR = { falling = { 1, 0.35, 0.35 }, rising = { 0.3, 1, 0.3 }, flat = { 0.75, 0.75, 0.75 } }
 
 local function View() return ns.db.settings.detailView or "chart" end
@@ -557,10 +549,10 @@ CreateChart = function(p, top)
         if best and best ~= self.shownPoint then
             self.shownPoint = best
             GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-            GameTooltip:AddLine(date("%a %d %b, %H:00", best.hour * 3600))
-            GameTooltip:AddLine(("Cheapest listing %s"):format(ns.Money(best.price)), 1, 1, 1)
-            if best.qty then GameTooltip:AddLine(("%d listed"):format(best.qty), 0.8, 0.8, 0.8) end
-            if best.trend then GameTooltip:AddLine(("Trend line %s"):format(ns.Money(best.trend)), 0.8, 0.8, 0.8) end
+            GameTooltip:AddLine(ns.DayText(best.hour * 3600, L["%d %b"] .. ", %H:00"))
+            GameTooltip:AddLine((L["Cheapest listing %s"]):format(ns.Money(best.price)), 1, 1, 1)
+            if best.qty then GameTooltip:AddLine((L["%d listed"]):format(best.qty), 0.8, 0.8, 0.8) end
+            if best.trend then GameTooltip:AddLine((L["Trend line %s"]):format(ns.Money(best.trend)), 0.8, 0.8, 0.8) end
             GameTooltip:Show()
         end
     end)
@@ -633,8 +625,8 @@ local function DrawChart(id, a)
         pts[#pts + 1] = { hour = hour, price = ns.Median(buckets[k].prices), qty = math.floor(ns.Median(buckets[k].qty) + 0.5) }
     end
     if #pts < 2 then
-        chart.empty:SetText("Not enough prices in the last two weeks for a chart yet. Each visit to the AH adds a point.")
-        return "Chart: the price over the last two weeks, with its trend line."
+        chart.empty:SetText(L["Not enough prices in the last two weeks for a chart yet. Each visit to the AH adds a point."])
+        return L["Chart: the price over the last two weeks, with its trend line."]
     end
     local t, typical = a and a.trend, a and a.r.typical
     local x0 = math.max(from, pts[1].hour - CHART_BUCKET)
@@ -668,35 +660,35 @@ local function DrawChart(id, a)
         chart.yl[i]:SetPoint("RIGHT", chart.plot, "BOTTOMLEFT", -4, y)
         chart.yl[i]:SetText(ShortMoney(v))
     end
-    chart.xl[1]:SetText(date("%a %d", x0 * 3600))
-    chart.xl[2]:SetText(date("%a %d", (x0 + x1) / 2 * 3600))
-    chart.xl[3]:SetText("now")
+    chart.xl[1]:SetText(ns.DayText(x0 * 3600, "%d"))
+    chart.xl[2]:SetText(ns.DayText((x0 + x1) / 2 * 3600, "%d"))
+    chart.xl[3]:SetText(L["now"])
 
     -- 2-week typical (dashed), trend line, then the price on top.
     if typical then Dashed(0, Y(typical), W, Y(typical), 0.6, 0.6, 0.6, 0.8) end
-    local legend = { "|cffe6e6e6white|r price" }
+    local legend = { L["|cffe6e6e6white|r price"] }
     if t then
         local c = TREND_COLOR[t.state]
         local tFrom = math.max(x0, t.firstHour)
         Segment(X(tFrom), Y(ns.TrendPrice(t, tFrom)), X(x1), Y(ns.TrendPrice(t, x1)), c[1], c[2], c[3], 0.9, 2)
-        legend[#legend + 1] = ("%strend %+.0f%%/wk|r"):format(t.state == "falling" and "|cffff6060" or t.state == "rising" and "|cff40ff40" or "|cffbfbfbf",
+        legend[#legend + 1] = (L["%strend %+.0f%%/wk|r"]):format(t.state == "falling" and "|cffff6060" or t.state == "rising" and "|cff40ff40" or "|cffbfbfbf",
             t.perWeek * 100)
     else
-        legend[#legend + 1] = Gray("no trend yet")
+        legend[#legend + 1] = Gray(L["no trend yet"])
     end
-    if typical then legend[#legend + 1] = "|cff999999dashes|r 2-week typical" end
+    if typical then legend[#legend + 1] = L["|cff999999dashes|r 2-week typical"] end
     for i, pt in ipairs(pts) do
         pt.x, pt.y = X(pt.hour), Y(pt.price)
         pt.trend = t and ns.TrendPrice(t, pt.hour) or nil
         if i > 1 then Segment(pts[i - 1].x, pts[i - 1].y, pt.x, pt.y, 0.9, 0.9, 0.9, 1, 1.5) end
     end
     for _, b in ipairs(buys) do Dot(X(b.hour), Y(b.unit), 0.25, 1, 0.25, 6) end
-    if #buys > 0 then legend[#legend + 1] = "|cff40ff40green|r your buys" end
+    if #buys > 0 then legend[#legend + 1] = L["|cff40ff40green|r your buys"] end
     local last = pts[#pts]
     chart.nowDot:ClearAllPoints()
     chart.nowDot:SetPoint("CENTER", chart.plot, "BOTTOMLEFT", last.x, last.y)
     chart.nowDot:Show()
-    legend[#legend + 1] = "|cffffd933dot|r latest"
+    legend[#legend + 1] = L["|cffffd933dot|r latest"]
     chart.points = pts
     return table.concat(legend, "  ·  ")
 end
@@ -719,8 +711,8 @@ local function CreateDetail(parent)
 
     -- Pattern (day x time heatmap) or Chart (price over two weeks with its trend), for items.
     detail.views = {}
-    for i, v in ipairs({ { key = "pattern", label = "Pattern", tip = "When it's usually cheap or expensive: day of the week x time of day." },
-        { key = "chart", label = "Chart", tip = "Its price over the last two weeks, the trend line, and the 2-week typical price." } }) do
+    for i, v in ipairs({ { key = "pattern", label = L["Pattern"], tip = L["When it's usually cheap or expensive: day of the week x time of day."] },
+        { key = "chart", label = L["Chart"], tip = L["Its price over the last two weeks, the trend line, and the 2-week typical price."] } }) do
         local b = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
         b:SetSize(58, 20)
         b:SetPoint("TOPRIGHT", p, "TOPRIGHT", -8 - (2 - i) * 60, -6)
@@ -820,17 +812,17 @@ local function DrawGrid(est, n, src, typical, qcell)
         cell.text:SetText(pct and ("%+.0f"):format(pct * 100) or "")
         local tip = { ns.CellLabel(c, true) }
         if pct then
-            tip[#tip + 1] = ("Usually %s%.0f%% vs this item's usual price"):format(pct >= 0 and "+" or "", pct * 100)
-            if typical then tip[#tip + 1] = ("Expected price: %s"):format(ns.Money(typical * (1 + pct))) end
+            tip[#tip + 1] = (L["Usually %s%.0f%% vs this item's usual price"]):format(pct >= 0 and "+" or "", pct * 100)
+            if typical then tip[#tip + 1] = (L["Expected price: %s"]):format(ns.Money(typical * (1 + pct))) end
         else
-            tip[#tip + 1] = "No data for this time yet: scan the AH at this time of the week to fill it in."
+            tip[#tip + 1] = L["No data for this time yet: scan the AH at this time of the week to fill it in."]
         end
         local own = n and n[c] or 0
-        if src and src[c] == "group" then tip[#tip + 1] = "No samples of its own here: the group's pattern."
-        elseif src and src[c] == "blend" then tip[#tip + 1] = ("%d sample(s) of its own, blended with its group"):format(own)
-        elseif own > 0 then tip[#tip + 1] = ("%d sample(s)"):format(own) end
+        if src and src[c] == "group" then tip[#tip + 1] = L["No samples of its own here: the group's pattern."]
+        elseif src and src[c] == "blend" then tip[#tip + 1] = (L["%d sample(s) of its own, blended with its group"]):format(own)
+        elseif own > 0 then tip[#tip + 1] = (L["%d sample(s)"]):format(own) end
         if qcell and qcell[c] then
-            tip[#tip + 1] = ("Supply: %+.0f%% vs usual"):format((math.exp(qcell[c].m) - 1) * 100)
+            tip[#tip + 1] = (L["Supply: %+.0f%% vs usual"]):format((math.exp(qcell[c].m) - 1) * 100)
         end
         cell.tip = tip
         if c == nowCell then
@@ -870,7 +862,7 @@ local function DayBlockLine(a)
         if v and (not worstBlock or v > a.blockPct[worstBlock]) then worstBlock = b end
     end
     if not bestDay then return nil end
-    return ("Cheapest day %s (%s), priciest %s (%s). Cheapest hours %s (%s), priciest %s (%s)."):format(
+    return (L["Cheapest day %s (%s), priciest %s (%s). Cheapest hours %s (%s), priciest %s (%s)."]):format(
         ns.DAY_NAMES[bestDay], ns.Pct(a.dayPct[bestDay], true), ns.DAY_NAMES[worstDay], ns.Pct(a.dayPct[worstDay], false),
         ns.BlockLabel(bestBlock), ns.Pct(a.blockPct[bestBlock], true), ns.BlockLabel(worstBlock), ns.Pct(a.blockPct[worstBlock], false))
 end
@@ -883,27 +875,27 @@ local function DrawItem(id)
     detail.icon:SetTexture(ns.ItemIcon(id))
     detail.title:SetText(ns.ItemLink(id))
     if not a then
-        detail.sub:SetText(("%s · %s"):format(group, cat))
-        detail.price:SetText(Gray("No price history yet."))
+        detail.sub:SetText(("%s · %s"):format(L[group], cat == "reagent" and L["Reagent"] or L["Craft"]))
+        detail.price:SetText(Gray(L["No price history yet."]))
         DrawGrid({}, nil, nil)
         detail.legend:SetText(view == "chart" and DrawChart(id, nil) or PATTERN_LEGEND)
-        detail.body:SetText("Open the Auction House: Auction Tides records a sample every time you're there (and whenever another addon scans).")
+        detail.body:SetText(L["Open the Auction House: Auction Tides records a sample every time you're there (and whenever another addon scans)."])
         return
     end
     local r = a.r
     local confColor = ({ high = "|cff40ff40", medium = "|cffffd040", low = "|cffff8040" })[a.confidence]
-    detail.sub:SetText(("%s · %d samples, %d wk · confidence %s%s|r"):format(group, r.samples, r.weeks, confColor, a.confidence))
-    local priceLine = ("Typical %s"):format(ns.Money(r.typical))
+    detail.sub:SetText((L["%s · %d samples, %d wk · confidence %s%s|r"]):format(L[group], r.samples, r.weeks, confColor, L[a.confidence]))
+    local priceLine = (L["Typical %s"]):format(ns.Money(r.typical))
     if a.price then
-        priceLine = priceLine .. ("   Now %s (%s)"):format(ns.Money(a.price), ns.Pct(a.dev, cat == "reagent"))
-        if a.trend then priceLine = priceLine .. ("   Trend %s%+.0f%%/wk|r"):format(a.trend.state == "falling" and "|cffff6060"
+        priceLine = priceLine .. (L["   Now %s (%s)"]):format(ns.Money(a.price), ns.Pct(a.dev, cat == "reagent"))
+        if a.trend then priceLine = priceLine .. (L["   Trend %s%+.0f%%/wk|r"]):format(a.trend.state == "falling" and "|cffff6060"
             or a.trend.state == "rising" and "|cff40ff40" or "", a.trend.perWeek * 100) end
     elseif a.unlisted then
-        priceLine = priceLine .. "   Now |cffffd040none listed|r"
+        priceLine = priceLine .. L["   Now |cffffd040none listed|r"]
     elseif r.lastPrice then
-        priceLine = priceLine .. Gray(("   Last %s, %s"):format(ns.Money(r.lastPrice.p), date("%a %H:%M", r.lastPrice.h * 3600)))
+        priceLine = priceLine .. Gray((L["   Last %s, %s"]):format(ns.Money(r.lastPrice.p), ns.DayText(r.lastPrice.h * 3600, "%H:%M")))
     end
-    if r.typicalQty and not a.trend then priceLine = priceLine .. Gray(("   ~%d listed"):format(r.typicalQty)) end
+    if r.typicalQty and not a.trend then priceLine = priceLine .. Gray((L["   ~%d listed"]):format(r.typicalQty)) end
     detail.price:SetText(priceLine)
 
     local own = {}
@@ -913,12 +905,12 @@ local function DrawItem(id)
     detail.legend:SetText(view == "chart" and DrawChart(id, a) or PATTERN_LEGEND)
 
     local lines = {}
-    local ACTION = { buy = "|cff40ff40BUY NOW|r", sell = "|cffffd040SELL NOW|r", wait = "|cffff6060CHEAP, BUT WAIT|r" }
+    local ACTION = { buy = L["|cff40ff40BUY NOW|r"], sell = L["|cffffd040SELL NOW|r"], wait = L["|cffff6060CHEAP, BUT WAIT|r"] }
     if a.action then
         lines[#lines + 1] = ("%s: %s."):format(ACTION[a.action], a.reason)
         if a.evidence then
-            local mark = (a.signal == "rebound" or a.signal == "fallsback") and "|cff40ff40Will it recover?|r "
-                or (a.signal == "unproven" and "|cffffd040Not proven yet:|r ") or (a.action == "wait" and "|cffff6060Why wait:|r ") or ""
+            local mark = (a.signal == "rebound" or a.signal == "fallsback") and L["|cff40ff40Will it recover?|r "]
+                or (a.signal == "unproven" and L["|cffffd040Not proven yet:|r "]) or (a.action == "wait" and L["|cffff6060Why wait:|r "]) or ""
             lines[#lines + 1] = mark .. a.evidence .. "."
         end
     end
@@ -926,50 +918,50 @@ local function DrawItem(id)
         local plan = ns.BuySellPlan(a)
         local price = a.price or a.expected
         if plan and price and ns.AfterCut(plan.price) > price then
-            lines[#lines + 1] = ("|cff80c0ffCome back to sell:|r %s, %s, ~%s (%s each after the AH cut)."):format(
+            lines[#lines + 1] = (L["|cff80c0ffCome back to sell:|r %s, %s, ~%s (%s each after the AH cut)."]):format(
                 ns.CellLabel(plan.cell, true), ns.InText(plan.hours), ns.Money(plan.price), ns.Money(ns.AfterCut(plan.price) - price))
         end
     end
     local bought, paid = ns.PurchaseText(id)
     if bought then
-        local extra = a.price and (" · selling now: %s each after the AH cut"):format(ns.Money(ns.AfterCut(a.price) - paid)) or ""
+        local extra = a.price and (L[" · selling now: %s each after the AH cut"]):format(ns.Money(ns.AfterCut(a.price) - paid)) or ""
         lines[#lines + 1] = "|cff80c0ff" .. bought .. "|r" .. extra .. "."
     end
     if a.trend then
         lines[#lines + 1] = ns.TrendText(a.trend) .. "."
     elseif view == "chart" then
-        lines[#lines + 1] = Gray("No trend yet: it needs prices on 4+ days spread over 5+ days in the last two weeks.")
+        lines[#lines + 1] = Gray(L["No trend yet: it needs prices on 4+ days spread over 5+ days in the last two weeks."])
     end
     if ns.IgnoredSamples(id) > 0 then lines[#lines + 1] = Gray(ns.SHIFT_TEXT .. ".") end
     if a.buyCell and r.typical then
-        lines[#lines + 1] = ("Best to |cff40ff40buy|r: %s %s, ~%s · %s"):format(ns.CellLabel(a.buyCell, true),
+        lines[#lines + 1] = (L["Best to |cff40ff40buy|r: %s %s, ~%s · %s"]):format(ns.CellLabel(a.buyCell, true),
             ns.Pct(a.buyPct, true), ns.Money(r.typical * (1 + a.buyPct)), ns.NextText(a.buyCell))
-        lines[#lines + 1] = ("Best to |cffffd040sell|r: %s %s, ~%s · %s"):format(ns.CellLabel(a.sellCell, true),
+        lines[#lines + 1] = (L["Best to |cffffd040sell|r: %s %s, ~%s · %s"]):format(ns.CellLabel(a.sellCell, true),
             ns.Pct(a.sellPct, false), ns.Money(r.typical * (1 + a.sellPct)), ns.NextText(a.sellCell))
         local db = DayBlockLine(a)
         if db then lines[#lines + 1] = db end
         if a.swing then
-            lines[#lines + 1] = Gray(("Timing is worth about %.0f%% of the price for this item%s."):format(a.swing * 100,
-                a.confidence == "low" and " (few samples: mostly its group's pattern)" or ""))
+            lines[#lines + 1] = Gray((L["Timing is worth about %.0f%% of the price for this item."]):format(a.swing * 100)
+                .. (a.confidence == "low" and L[" (few samples: mostly its group's pattern)"] or ""))
         end
     else
-        lines[#lines + 1] = "Not enough data for day/time patterns yet. Each cell needs samples from a few different weeks:"
-        lines[#lines + 1] = "visit the AH at different times of day and on different days."
+        lines[#lines + 1] = L["Not enough data for day/time patterns yet. Each cell needs samples from a few different weeks:"]
+        lines[#lines + 1] = L["visit the AH at different times of day and on different days."]
     end
     local m = ns.CraftMargin(id)
     if m then
         lines[#lines + 1] = ""
-        lines[#lines + 1] = ("|cff80c0ffCrafting|r (%s, makes %s):"):format(m.prof, m.yield == math.floor(m.yield) and tostring(m.yield) or ("%.1f"):format(m.yield))
+        lines[#lines + 1] = (L["|cff80c0ffCrafting|r (%s, makes %s):"]):format(m.prof, m.yield == math.floor(m.yield) and tostring(m.yield) or ("%.1f"):format(m.yield))
         for _, part in ipairs(m.parts) do
             lines[#lines + 1] = ("   %dx %s %s"):format(part.qty, ns.ItemLink(part.itemID),
-                part.now and (ns.Money(part.now) .. Gray(" " .. part.src)) or "|cffff6060no price|r")
+                part.now and (ns.Money(part.now) .. Gray(" " .. part.src)) or L["|cffff6060no price|r"])
         end
         if m.marginNow then
-            lines[#lines + 1] = ("   Now: reagents %s, sale %s after the AH cut, margin %s"):format(ns.Money(m.cost),
+            lines[#lines + 1] = (L["   Now: reagents %s, sale %s after the AH cut, margin %s"]):format(ns.Money(m.cost),
                 ns.Money(m.saleNow), ns.Money(m.marginNow))
-            lines[#lines + 1] = ("   Buying reagents and selling at their best times: margin %s"):format(ns.Money(m.marginBest))
+            lines[#lines + 1] = (L["   Buying reagents and selling at their best times: margin %s"]):format(ns.Money(m.marginBest))
         elseif not m.complete then
-            lines[#lines + 1] = Gray("   Some reagents have no AH or vendor price yet. Sold by a vendor? Open its shop once.")
+            lines[#lines + 1] = Gray(L["   Some reagents have no AH or vendor price yet. Sold by a vendor? Open its shop once."])
         end
     end
     detail.body:SetText(table.concat(lines, "\n"))
@@ -982,10 +974,10 @@ local function DrawGroup(key)
     local allCat = key:match("^all:(%a+)$")
     if allCat then
         cells = ns.CategoryPattern(allCat) or {}
-        label = allCat == "reagent" and "All reagents" or "All crafts"
+        label = allCat == "reagent" and L["All reagents"] or L["All crafts"]
     else
         cells = ns.GroupPatternByKey(key) or {}
-        label = (GroupName(key))
+        label = L[GroupName(key)]
     end
     detail.icon:SetTexture("Interface\\Icons\\INV_Misc_Note_01")
     detail.title:SetText(label)
@@ -995,19 +987,19 @@ local function DrawGroup(key)
         n[c] = cells[c] and cells[c].n or 0
         total = total + n[c]
     end
-    detail.sub:SetText(("Pooled over every item in the group · %d samples"):format(total))
-    detail.price:SetText(Gray("The same day x time pattern, for the group as a whole."))
+    detail.sub:SetText((L["Pooled over every item in the group · %d samples"]):format(total))
+    detail.price:SetText(Gray(L["The same day x time pattern, for the group as a whole."]))
     DrawGrid(est, n, nil, nil)
     local minC, minPct, swing = GroupSummary(cells)
     local maxC, maxE
     for c = 1, ns.CELLS do if est[c] and (not maxE or est[c] > maxE) then maxE, maxC = est[c], c end end
     local lines = {}
     if minC then
-        lines[#lines + 1] = ("Cheapest: %s (%s), next %s"):format(ns.CellLabel(minC, true), ns.Pct(minPct, true), ns.WhenText(minC))
-        lines[#lines + 1] = ("Most expensive: %s (%s), next %s"):format(ns.CellLabel(maxC, true), ns.Pct(math.exp(maxE) - 1, false), ns.WhenText(maxC))
-        lines[#lines + 1] = Gray(("Swing %.0f%%. Items with little data of their own follow this pattern."):format(swing * 100))
+        lines[#lines + 1] = (L["Cheapest: %s (%s), next %s"]):format(ns.CellLabel(minC, true), ns.Pct(minPct, true), ns.WhenText(minC))
+        lines[#lines + 1] = (L["Most expensive: %s (%s), next %s"]):format(ns.CellLabel(maxC, true), ns.Pct(math.exp(maxE) - 1, false), ns.WhenText(maxC))
+        lines[#lines + 1] = Gray((L["Swing %.0f%%. Items with little data of their own follow this pattern."]):format(swing * 100))
     else
-        lines[#lines + 1] = "Not enough data yet (cells need 3+ samples)."
+        lines[#lines + 1] = L["Not enough data yet (cells need 3+ samples)."]
     end
     detail.body:SetText(table.concat(lines, "\n"))
 end
@@ -1023,11 +1015,11 @@ local function DrawDetail()
     detail.body:SetPoint("TOPLEFT", detail.panel, "TOPLEFT", 8, -40)
     detail.body:SetPoint("RIGHT", detail.panel, "RIGHT", -8, 0)
     detail.body:SetText(table.concat({
-        "Click an item to see when it's usually cheapest and most expensive, by day of the week and time of day.",
+        L["Click an item to see when it's usually cheapest and most expensive, by day of the week and time of day."],
         "",
-        "Every visit to the Auction House adds a price sample for your reagents, your crafts and every gathered material. Full scans by other addons count too.",
+        L["Every visit to the Auction House adds a price sample for your reagents, your crafts and every gathered material. Full scans by other addons count too."],
         "",
-        "Patterns firm up after about two weeks of visits at different times. Until then each item borrows its group's pattern (all Herbs, all your Alchemy crafts...), shown faded.",
+        L["Patterns firm up after about two weeks of visits at different times. Until then each item borrows its group's pattern (all Herbs, all your Alchemy crafts...), shown faded."],
     }, "\n"))
 end
 
@@ -1040,28 +1032,28 @@ local function UpdateStatus()
     local scanning = ns.ScanStatus()
     if scanning then parts[#parts + 1] = "|cff4fc3f7" .. scanning .. "|r" end
     local last = ns.LastScan()
-    parts[#parts + 1] = last and ("Last scan %s (%s)"):format(date("%a %H:%M", last[1]), last[2]) or "No scans yet"
-    parts[#parts + 1] = ("%d items with history"):format(ns.CountKeys(ns.Realm().series))
-    parts[#parts + 1] = "now: " .. ns.CellLabel(ns.CellOf(ns.HourNow()))
+    parts[#parts + 1] = last and (L["Last scan %s (%s)"]):format(ns.DayText(last[1], "%H:%M"), L[last[2]]) or L["No scans yet"]
+    parts[#parts + 1] = (L["%d items with history"]):format(ns.CountKeys(ns.Realm().series))
+    parts[#parts + 1] = L["now: %s"]:format(ns.CellLabel(ns.CellOf(ns.HourNow())))
     statusText:SetText(table.concat(parts, "  ·  "))
 
-    quickButton:SetEnabled(ns.ahOpen and not (ns.IsScanning() and ns.ScanStatus() and not ns.ScanStatus():match("^Quick")))
-    quickButton:SetText(ns.ScanStatus() and ns.ScanStatus():match("^Quick") and "Stop scan" or "Quick scan")
+    quickButton:SetEnabled(ns.ahOpen and not ns.IsFullScanning())
+    quickButton:SetText(ns.IsQuickScanning() and not ns.IsFullScanning() and L["Stop scan"] or L["Quick scan"])
     local cd = ns.FullCooldown()
     if cd > 0 then
-        fullButton:SetText(("Full scan %d:%02d"):format(math.floor(cd / 60), cd % 60))
+        fullButton:SetText((L["Full scan %d:%02d"]):format(math.floor(cd / 60), cd % 60))
         fullButton:SetEnabled(false)
     else
-        fullButton:SetText("Full scan")
+        fullButton:SetText(L["Full scan"])
         fullButton:SetEnabled(ns.ahOpen and not ns.IsScanning())
     end
 end
 
 local EMPTY = {
-    now = "Nothing to show yet.\n\nOpen the Auction House to record prices, and open your profession windows once so I know your recipes.",
-    reagents = "No reagents yet.\n\nOpen your profession windows (to learn your recipes' reagents) or let a full AH scan run: gathered materials (herbs, ore, leather, cloth...) are picked up automatically.",
-    crafts = "No crafts yet.\n\nOpen each profession window once so I can read your recipes.",
-    patterns = "No patterns yet: they need samples from several days.",
+    now = L["Nothing to show yet.\n\nOpen the Auction House to record prices, and open your profession windows once so I know your recipes."],
+    reagents = L["No reagents yet.\n\nOpen your profession windows (to learn your recipes' reagents) or let a full AH scan run: gathered materials (herbs, ore, leather, cloth...) are picked up automatically."],
+    crafts = L["No crafts yet.\n\nOpen each profession window once so I can read your recipes."],
+    patterns = L["No patterns yet: they need samples from several days."],
 }
 
 function ns.Refresh()
@@ -1152,8 +1144,8 @@ local function CreateWindow()
     quickButton:SetSize(100, 22)
     quickButton:SetPoint("RIGHT", fullButton, "LEFT", -6, 0)
     quickButton:SetScript("OnClick", function() ns.StartQuickScan(true) end)
-    SimpleTooltip(fullButton, "Full scan", "Every listing on the AH (the server allows one every 15 minutes, shared with other addons).")
-    SimpleTooltip(quickButton, "Quick scan", "Just your tracked items, a few seconds, no cooldown. Click again to stop.")
+    SimpleTooltip(fullButton, L["Full scan"], L["Every listing on the AH (the server allows one every 15 minutes, shared with other addons)."])
+    SimpleTooltip(quickButton, L["Quick scan"], L["Just your tracked items, a few seconds, no cooldown. Click again to stop."])
 
     statusText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     statusText:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -58)
@@ -1195,18 +1187,18 @@ local function CreateWindow()
     allCheck = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
     allCheck:SetSize(24, 24)
     allCheck:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 10, 6)
-    allCheck.Text:SetText("All characters' items")
+    allCheck.Text:SetText(L["All characters' items"])
     allCheck:SetScript("OnClick", function(self)
         ns.db.settings.allChars = self:GetChecked() and true or false
         log.info("All characters: %s", tostring(ns.db.settings.allChars))
         ns.InvalidateWatch()
         ns.Fire("DATA")
     end)
-    SimpleTooltip(allCheck, "All characters' items", "Also list crafts and reagents of your other characters' recipes (they're always recorded).")
+    SimpleTooltip(allCheck, L["All characters' items"], L["Also list crafts and reagents of your other characters' recipes (they're always recorded)."])
 
     local hint = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     hint:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 12)
-    hint:SetText("Times are your local time · shift-click links an item · /tides help")
+    hint:SetText(L["Times are your local time · shift-click links an item · /tides help"])
 
     CreateDetail(frame)
 
@@ -1254,7 +1246,7 @@ ns.Listen("STATE", UpdateStatus)
 -- Auction House: a button under its window (and, with /tides autoopen on, open with it)
 ---------------------------------------------------------------------------
 AHButtonRow.Add("AuctionTides", 1, "Auction Tides", "Auction Tides",
-    "What to buy and sell now, and the best day and hour for each item.", function() ns.ToggleWindow() end)
+    L["What to buy and sell now, and the best day and hour for each item."], function() ns.ToggleWindow() end)
 ns.On("AUCTION_HOUSE_SHOW", function()
     if ns.db.settings.autoOpen and not (frame and frame:IsShown()) then
         ns.db.settings.tab = "now"

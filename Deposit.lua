@@ -7,6 +7,7 @@
 -- its vendor price at that rate, and the tooltip says "about".
 local _, ns = ...
 local log = ns.Logger("Deposit")
+local L = ns.L
 
 local DURATIONS = { "12h", "24h", "48h" }   -- index = the AH's duration argument
 local DEFAULT_RATES = { 0.15, 0.30, 0.60 }
@@ -250,11 +251,11 @@ local function AddLine(tooltip, itemID)
     if bound then return end
     local one, exact = ns.Deposits(itemID, 1)
     if not one then return end
-    tooltip:AddLine(("|cff4fc3f7Auction Tides|r deposit  %s%s"):format(Line(one), exact and "" or "  |cff888888(about)|r"), 0.85, 0.85, 0.85)
+    tooltip:AddLine((L["|cff4fc3f7Auction Tides|r deposit  %s"]):format(Line(one)) .. (exact and "" or L["  |cff888888(about)|r"]), 0.85, 0.85, 0.85)
     if count > 1 then
         local stack, stackExact = ns.Deposits(itemID, count)
         if stack then
-            tooltip:AddLine(("  Stack of %d:  %s%s"):format(count, Line(stack), stackExact and "" or "  |cff888888(about)|r"), 0.85, 0.85, 0.85)
+            tooltip:AddLine((L["  Stack of %d:  %s"]):format(count, Line(stack)) .. (stackExact and "" or L["  |cff888888(about)|r"]), 0.85, 0.85, 0.85)
         end
     end
 end
@@ -271,9 +272,9 @@ end
 function ns.PrintDeposits()
     local rates, learned = ns.DepositRates()
     local d = ns.db.deposit or {}
-    ns.Print("Deposit line on tooltips: %s. Rates %s: 12h %.1f%%, 24h %.1f%%, 48h %.1f%% of the vendor price%s.",
-        ns.db.settings.depositTip and "on" or "off",
-        learned and ("learned at the AH " .. date("%d %b %H:%M", d.ratesAt or time())) or "assumed (visit the AH to learn them)",
+    ns.Print(L["Deposit line on tooltips: %s."], ns.db.settings.depositTip and L["on"] or L["off"])
+    ns.Print(L["Rates %s: 12h %.1f%%, 24h %.1f%%, 48h %.1f%% of the vendor price%s."],
+        learned and (L["learned at the AH on %s"]):format(ns.DayText(d.ratesAt or time(), L["%d %b"] .. " %H:%M")) or L["assumed (visit the AH to learn them)"],
         rates[1] * 100, rates[2] * 100, rates[3] * 100,
-        (d.floor and d.floor[1]) and (", at least " .. ns.Money(d.floor[1])) or "")
+        (d.floor and d.floor[1]) and (L[", at least %s"]):format(ns.Money(d.floor[1])) or "")
 end

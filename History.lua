@@ -10,6 +10,7 @@
 -- a SavedVariables table of numbers would be several times bigger on disk.
 local _, ns = ...
 local log = ns.Logger("History")
+local L = ns.L
 
 local DEPTH = 20
 ns.DEPTH = DEPTH
@@ -199,10 +200,10 @@ function ns.PrintStats()
     end
     local first, last = nil, ns.LastScan()
     if realm.scans[1] then first = realm.scans[1][1] end
-    ns.Print("%s: %d items, %d price samples (%.1f KB saved at last logout), %d scans since %s, last %s.", ns.RealmKey(), items,
+    ns.Print(L["%s: %d items, %d price samples (%.1f KB saved at last logout), %d scans since %s, last %s."], ns.RealmKey(), items,
         samples, bytes / 1024, #realm.scans, first and date("%Y-%m-%d", first) or "-",
-        last and date("%a %H:%M", last[1]) or "never")
-    ns.Print("Tracked: %d crafts/reagents from recipes, %d watched by hand, %d ignored.",
+        last and ns.DayText(last[1], "%H:%M") or L["never"])
+    ns.Print(L["Tracked: %d crafts/reagents from recipes, %d watched by hand, %d ignored."],
         ns.CountKeys(ns.db.tracked), ns.CountKeys(ns.db.watch), ns.CountKeys(ns.db.ignore))
 end
 

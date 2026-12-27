@@ -7,6 +7,7 @@
 -- (see ns.ShouldRecord), so they get a price history even if no recipe uses them.
 local _, ns = ...
 local log = ns.Logger("Inventory")
+local L = ns.L
 
 local BANK = (Enum and Enum.BagIndex and Enum.BagIndex.Bank) or BANK_CONTAINER or -1
 local MIN_VALUE = 100          -- copper: stacks worth less than 1s on the AH (after the cut) aren't worth the trip
@@ -88,25 +89,25 @@ local function PaidRule(e, basis, out)
     e.basis = basis
     e.profit = net - basis.unit
     e.profitPct = e.profit / math.max(basis.unit, 1)
-    e.tip[#e.tip + 1] = ("You paid %s each (%s)."):format(ns.Money(basis.unit), ns.CostBasisText(basis))
+    e.tip[#e.tip + 1] = (L["You paid %s each (%s)."]):format(ns.Money(basis.unit), ns.CostBasisText(basis))
     local plan = ns.SellPlan(a, 0)
     if e.profit > 0 then
-        e.why, e.color = ("+%d%% on what you paid"):format(math.floor(e.profitPct * 100 + 0.5)), "|cff40ff40"
-        e.tip[#e.tip + 1] = ("Sell now: %s each after the AH cut, %s more than you paid: %s profit for your %d."):format(
+        e.why, e.color = (L["+%d%% on what you paid"]):format(math.floor(e.profitPct * 100 + 0.5)), "|cff40ff40"
+        e.tip[#e.tip + 1] = (L["Sell now: %s each after the AH cut, %s more than you paid: %s profit for your %d."]):format(
             ns.Money(net), ns.Money(e.profit), ns.Money(e.profit * have), have)
         if plan and plan.hours > 0 and ns.AfterCut(plan.price) >= net * (1 + LATER_GAIN) then
-            e.tip[#e.tip + 1] = Gray(("%s usually pays more (around %s), if you can wait."):format(ns.CellLabel(plan.cell, true),
+            e.tip[#e.tip + 1] = Gray((L["%s usually pays more (around %s), if you can wait."]):format(ns.CellLabel(plan.cell, true),
                 ns.Money(plan.price)))
         end
         out.now[#out.now + 1] = e
         return
     end
-    e.tip[#e.tip + 1] = ("Selling now: %s each after the AH cut, %s under what you paid."):format(ns.Money(net),
+    e.tip[#e.tip + 1] = (L["Selling now: %s each after the AH cut, %s under what you paid."]):format(ns.Money(net),
         ns.Money(-e.profit))
     if plan and ns.AfterCut(plan.price) > basis.unit then
         e.plan = plan
-        e.why = "sell " .. ns.CellLabel(plan.cell)
-        e.tip[#e.tip + 1] = ("Best time: %s, %s, around %s each: %s each over what you paid, after the AH cut."):format(
+        e.why = (L["sell %s"]):format(ns.CellLabel(plan.cell))
+        e.tip[#e.tip + 1] = (L["Best time: %s, %s, around %s each: %s each over what you paid, after the AH cut."]):format(
             ns.CellLabel(plan.cell, true), ns.InText(plan.hours), ns.Money(plan.price), ns.Money(ns.AfterCut(plan.price) - basis.unit))
         out.later[#out.later + 1] = e
     else
@@ -120,27 +121,27 @@ local function MarketRule(e, out)
     local plan = ns.SellPlan(a, 0)
     local t = a.trend
     if a.action == "sell" and a.signal ~= "rising" then
-        e.why, e.color = a.short or (a.unlisted and "no competition") or "above usual", "|cff40ff40"
-        e.tip[#e.tip + 1] = ("Sell now: %s."):format(a.reason)
+        e.why, e.color = a.short or (a.unlisted and L["no competition"]) or L["above usual"], "|cff40ff40"
+        e.tip[#e.tip + 1] = (L["Sell now: %s."]):format(a.reason)
         if a.evidence then e.tip[#e.tip + 1] = a.evidence:gsub("^%l", string.upper) .. "." end
     elseif a.action == "sell" then
         e.why, e.color = a.short, "|cffffd040"
-        e.tip[#e.tip + 1] = ("Sell now: %s. %s."):format(a.reason, a.evidence:gsub("^%l", string.upper))
+        e.tip[#e.tip + 1] = (L["Sell now: %s. %s."]):format(a.reason, a.evidence:gsub("^%l", string.upper))
     elseif t and t.state == "falling" and (a.dev or 0) > -0.05 then
-        e.why, e.color = ("falling %d%%/wk"):format(math.floor(-t.perWeek * 100 + 0.5)), "|cffff9040"
-        e.tip[#e.tip + 1] = ("Sell soon: the market is falling %d%% a week, so later will likely pay less."):format(
+        e.why, e.color = (L["falling %d%%/wk"]):format(math.floor(-t.perWeek * 100 + 0.5)), "|cffff9040"
+        e.tip[#e.tip + 1] = (L["Sell soon: the market is falling %d%% a week, so later will likely pay less."]):format(
             math.floor(-t.perWeek * 100 + 0.5))
     elseif plan and (plan.hours == 0 or price >= plan.price * 0.98) then
-        e.why, e.color = "best this week", "|cff40ff40"
-        e.tip[#e.tip + 1] = "No time in the next week is expected to pay more than now."
+        e.why, e.color = L["best this week"], "|cff40ff40"
+        e.tip[#e.tip + 1] = L["No time in the next week is expected to pay more than now."]
     end
     if e.why then
-        e.tip[#e.tip + 1] = Gray("You didn't buy or craft these (looted, gathered...), so this follows the market.")
+        e.tip[#e.tip + 1] = Gray(L["You didn't buy or craft these (looted, gathered...), so this follows the market."])
         out.now[#out.now + 1] = e
     elseif plan and ns.AfterCut(plan.price) >= net * (1 + LATER_GAIN) then
         e.plan = plan
-        e.why = "sell " .. ns.CellLabel(plan.cell)
-        e.tip[#e.tip + 1] = ("Best time: %s, %s, around %s each (%s vs now): %s more for your %d after the AH cut."):format(
+        e.why = (L["sell %s"]):format(ns.CellLabel(plan.cell))
+        e.tip[#e.tip + 1] = (L["Best time: %s, %s, around %s each (%s vs now): %s more for your %d after the AH cut."]):format(
             ns.CellLabel(plan.cell, true), ns.InText(plan.hours), ns.Money(plan.price),
             ns.Pct(plan.price / price - 1, false), ns.Money((ns.AfterCut(plan.price) - net) * have), have)
         out.later[#out.later + 1] = e
@@ -197,23 +198,23 @@ end
 function ns.PrintSell(quiet)
     local list = ns.SellList()
     if #list.now == 0 and #list.later == 0 then
-        if not quiet then ns.Print("Nothing in your bags or bank is worth selling on the AH right now%s.",
-            list.noData > 0 and (" (%d items have no recent price: scan at the AH)"):format(list.noData) or "") end
+        if not quiet then ns.Print(L["Nothing in your bags or bank is worth selling on the AH right now."]
+            .. (list.noData > 0 and (L[" (%d items have no recent price: scan at the AH)"]):format(list.noData) or "")) end
         return
     end
     if #list.now > 0 then
-        ns.Print("|cff40ff40Time to sell (yours):|r")
+        ns.Print(L["|cff40ff40Time to sell (yours):|r"])
         for i = 1, math.min(8, #list.now) do
             local e = list.now[i]
-            print(("  %s x%d at %s - %s, about %s after the AH cut%s"):format(ns.ItemLink(e.itemID), e.have, ns.Money(e.price), e.why,
-                ns.Money(e.total), e.basis and (" (%s profit)"):format(ns.Money(e.profit * e.have)) or ""))
+            print((L["  %s x%d at %s - %s, about %s after the AH cut"]):format(ns.ItemLink(e.itemID), e.have, ns.Money(e.price), e.why,
+                ns.Money(e.total)) .. (e.basis and (L[" (%s profit)"]):format(ns.Money(e.profit * e.have)) or ""))
         end
     end
     if #list.later > 0 and not quiet then
-        ns.Print("|cff80c0ffSell later (yours):|r")
+        ns.Print(L["|cff80c0ffSell later (yours):|r"])
         for i = 1, math.min(8, #list.later) do
             local e = list.later[i]
-            print(("  %s x%d: %s (%s), around %s each"):format(ns.ItemLink(e.itemID), e.have, ns.CellLabel(e.plan.cell, true),
+            print((L["  %s x%d: %s (%s), around %s each"]):format(ns.ItemLink(e.itemID), e.have, ns.CellLabel(e.plan.cell, true),
                 ns.InText(e.plan.hours), ns.Money(e.plan.price)))
         end
     end
@@ -221,8 +222,8 @@ end
 
 -- "20 (12 in the bank)"
 function ns.HaveText(e)
-    if e.bank > 0 and e.bags > 0 then return ("%d (%d in the bank)"):format(e.have, e.bank) end
-    if e.bank > 0 then return ("%d, in the bank"):format(e.have) end
+    if e.bank > 0 and e.bags > 0 then return (L["%d (%d in the bank)"]):format(e.have, e.bank) end
+    if e.bank > 0 then return (L["%d, in the bank"]):format(e.have) end
     return tostring(e.have)
 end
 
@@ -265,6 +266,6 @@ function ns.SellReminder()
     toldThisVisit = true
     local names = {}
     for i = 1, math.min(4, #list) do names[i] = ("%s x%d"):format(ns.ItemLink(list[i].itemID), list[i].have) end
-    ns.Print("Time to sell %d item%s you have: %s%s. See /tides now.", #list, #list == 1 and "" or "s",
+    ns.Print(#list == 1 and L["Time to sell %d item you have: %s%s. See /tides now."] or L["Time to sell %d items you have: %s%s. See /tides now."], #list,
         table.concat(names, ", "), #list > 4 and (" +" .. (#list - 4)) or "")
 end
